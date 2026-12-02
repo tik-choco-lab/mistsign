@@ -2,14 +2,16 @@ import { hex, sha256, utf8 } from './bytes.js'
 import { basename, hashContent, inputName } from './content.js'
 import type { FileInput, ProgressCallback } from './content.js'
 import { isEd25519DidKey } from './didKey.js'
-import { MistsignError } from './errors.js'
 import type { ErrorCode } from './errors.js'
 import { canonicalJson, isObject, MAX_SIGNATURE_SIZE, parseStrictJson } from './json.js'
 import type { JsonInput } from './json.js'
 import { SIGNATURE_TYPE } from './sign.js'
 import type { SignatureFileInfo } from './sign.js'
-import { CLOCK_SKEW, formatTime, nowInstant, parseTime } from './time.js'
+import { CLOCK_SKEW, formatTime, MS, nowInstant, parseTime } from './time.js'
 import type { Instant, TimeInput } from './time.js'
+import { verifyTimestampWithRoots } from './timestamp/verify.js'
+import { parseRoots } from './timestamp/x509.js'
+import type { Certificate, CertificateInput } from './timestamp/x509.js'
 import { verifyDelegationAt } from './trust/delegation.js'
 import { evaluateRevocations, parseRevocation } from './trust/revocation.js'
 import type { RevocationDocument, RevocationNotice, RevocationResult } from './trust/revocation.js'
@@ -20,10 +22,10 @@ import { verifyWire } from './wire.js'
 
 export interface VerifyOptions extends TrustPolicy {
   now?: TimeInput
-  /** Token presence is supported; RFC 3161 validation is not yet implemented. */
+  /** Detached RFC 3161 TimeStampToken in DER. */
   timestamp?: Uint8Array
-  /** Supplying roots with a token fails closed in phase 1. */
-  tsaRoots?: readonly JsonInput[]
+  /** Trusted DER certificates or PEM bundles. Omit to leave the token unverified. */
+  tsaRoots?: readonly CertificateInput[]
 }
 export interface VerifyInput {
   signature: JsonInput
@@ -34,7 +36,7 @@ export interface VerifyInput {
   progress?: ProgressCallback
 }
 export type VerificationStatus = 'verified' | 'signer-unconfirmed' | 'invalid' | 'error'
-export type NoticeCode = 'signer-period-self-declared'
+export type NoticeCode = 'signer-period-self-declared' | 'timestamp-late'
 export interface ResultSigner { id: string; leaf: string; root?: string; delegated: boolean; name?: string }
 export interface ResultIdentity { checked: boolean; by: ('signers' | 'expect')[] }
 export interface ResultTime {
@@ -79,6 +81,9 @@ const text = (value: unknown): string => typeof value === 'string' ? value : ''
  */
 export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
   const opts = input.options ?? {}
+  let roots: Certificate[] | undefined
+  try { if (opts.tsaRoots !== undefined) roots = parseRoots(opts.tsaRoots) }
+  catch { return inputError('timestamp-roots') }
   const name = basename(input.contentName ?? inputName(input.content) ?? '')
   const result: VerificationResult = {
     valid: false, signer: { id: '', leaf: '', delegated: false },
@@ -132,9 +137,11 @@ export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
   result.signedAt = wire.signedAt as string
   result.time.at = formatTime(signedTime)
   if (typeof wire.comment === 'string') result.comment = wire.comment
+  let sigDigest: Uint8Array
   try {
     if (!await verifyWire(wire)) return invalid('signature-mismatch')
-    result.time.timestamp.digest = hex(await sha256(utf8.encode(canonicalJson(wire))))
+    sigDigest = await sha256(utf8.encode(canonicalJson(wire)))
+    result.time.timestamp.digest = hex(sigDigest)
   } catch { return inputError('crypto-error') }
   if (input.content === undefined) return inputError('missing-content')
   result.file.nameMatches = recordedName === name
@@ -143,11 +150,19 @@ export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
     if (hash.size !== fileSize || hash.sha256 !== digest.toLowerCase()) return invalid('file-mismatch')
   } catch { return inputError('content-read-error') }
   if (signedTime > now + CLOCK_SKEW) return invalid('future-signed-at')
-  // No RFC 3161 implementation in phase 1. Do not downgrade a requested
-  // verification to self-declared time; token without trust roots is unverified.
-  if (opts.timestamp !== undefined && opts.tsaRoots !== undefined) return invalid('timestamp-unsupported')
-  if (opts.requireTimestamp) return invalid('timestamp-required')
-  const judgeTime = signedTime
+  let judgeTime = signedTime
+  if (opts.timestamp !== undefined && roots !== undefined) {
+    const ts = await verifyTimestampWithRoots(opts.timestamp, sigDigest, roots, now)
+    if (ts.status === 'unverified') return invalid(ts.reason)
+    judgeTime = parseTime(ts.genTime)
+    result.time.source = 'timestamp'
+    result.time.at = formatTime(judgeTime)
+    result.time.timestamp = { status: 'verified', digest: result.time.timestamp.digest, genTime: result.time.at, tsa: ts.tsa }
+    if (ts.accuracyNs !== undefined) result.time.timestamp.accuracyMs = Number(ts.accuracyNs / MS)
+    if (signedTime > judgeTime + CLOCK_SKEW) return invalid('signed-at-after-timestamp')
+    if (judgeTime - signedTime >= 3_600_000n * MS) result.notices.push('timestamp-late')
+  }
+  if (opts.requireTimestamp && result.time.timestamp.status !== 'verified') return invalid('timestamp-required')
 
   let delegationRoot = ''
   if (Object.hasOwn(wire, 'delegation')) {
@@ -167,12 +182,14 @@ export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
   result.revocationNotices = applied.revocationNotices
   if (applied.revocation) {
     result.revocation = applied.revocation
-    return invalid('revoked-without-timestamp')
+    if (result.time.timestamp.status !== 'verified') return invalid('revoked-without-timestamp')
+    if (judgeTime >= parseTime(applied.revocation.revokedAt)) return invalid('revoked-at-timestamp')
+    result.revocation.beforeRevocation = true
   }
   if (opts.expect && opts.expect !== result.signer.id && opts.expect !== leaf) return invalid('expect-mismatch')
   if (signers !== undefined) {
     const match = matchSignerAt(signers, leaf, result.signer.root ?? '', SIGNATURE_TYPE, opts.signerName ?? '', judgeTime)
-    if (match.periodChecked) result.notices.push('signer-period-self-declared')
+    if (match.periodChecked && result.time.source === 'self-declared') result.notices.push('signer-period-self-declared')
     if (!match.matched) return invalid(...match.reasons)
     result.signer.name = match.matched.name
     result.identity.by.push('signers')

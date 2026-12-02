@@ -1,2 +1,9 @@
-// Collect signatures and evaluate multi-party M-of-N agreements.
-export {}
+export * from './types.js'
+export { AgreementError } from './errors.js'
+export type { AgreementCode, NoticeCode } from './errors.js'
+export type { DidSigner } from '../wire.js'
+export type { DelegationV1 } from '../trust/delegation.js'
+export { agreementId, createProposal, parseProposal } from './proposal.js'
+export { decisionId, parseDecision, signDecision } from './decision.js'
+export { createBundle, mergeBundles } from './bundle.js'
+export { verifyAgreement, verifyDecision } from './verify.js'

@@ -59,14 +59,21 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/preact/ui.css','dist/preact/ui.css')\"",
     "test": "vitest run",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
+    "bench:sha256": "node test/sha256-comparison.mjs",
     "vectors:sync": "node scripts/sync-vectors.mjs",
     "typecheck": "tsc --noEmit",
     "prepare": "npm run build"
   },
   "devDependencies": {
+    "@noble/hashes": "^2.4.0",
+    "@vitest/browser-playwright": "^4.1.12",
     "happy-dom": "^21.0.4",
+    "hash-wasm": "^4.13.0",
+    "playwright": "^1.65.2",
     "preact": "^10.29.1",
     "typescript": "~6.0.2",
+    "vite": "^8.4.0",
     "vitest": "^4.0.0"
   },
   "peerDependencies": {

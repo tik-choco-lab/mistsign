@@ -1,3 +1,9 @@
+export type TimestampFailureCode =
+  | 'timestamp-unsupported' | 'timestamp-too-large' | 'timestamp-malformed'
+  | 'timestamp-imprint' | 'timestamp-algorithm' | 'timestamp-attributes'
+  | 'timestamp-signer' | 'timestamp-ess' | 'timestamp-eku' | 'timestamp-signature'
+  | 'timestamp-future' | 'timestamp-chain' | 'timestamp-roots' | 'invalid-time'
+
 /** Machine-readable error codes, independent of UI language. */
 export type ErrorCode =
   | 'invalid-json' | 'invalid-utf8' | 'invalid-surrogate' | 'invalid-number'
@@ -8,7 +14,8 @@ export type ErrorCode =
   | 'signer-name-without-signers' | 'signer-name-mismatch' | 'signer-root-required'
   | 'signer-type-mismatch' | 'signer-outside-period' | 'signer-unlisted'
   | 'expect-mismatch' | 'revoked-without-timestamp' | 'timestamp-required'
-  | 'timestamp-unsupported' | 'missing-content' | 'content-read-error' | 'crypto-error'
+  | TimestampFailureCode | 'timestamp-no-roots' | 'signed-at-after-timestamp' | 'revoked-at-timestamp'
+  | 'missing-content' | 'content-read-error' | 'crypto-error'
 
 export class MistsignError extends Error {
   constructor(readonly code: ErrorCode, options?: ErrorOptions) {

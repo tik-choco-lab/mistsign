@@ -1,6 +1,6 @@
 # mistsign:agreement v1 — 合意文書・意思表示・合意証拠束（仕様草案）
 
-- 状態: **Draft 0.2**（2026-12-02 のレビューで主な設計判断を採用。未実装。テストベクタと実装を作りながら細部を確定する。仕様の版候補は v1）
+- 状態: **Draft 0.2**（§12 の推奨案をすべて採用。フェーズ3の TypeScript 参照実装と再生用ベクタを含む。wire の版候補は v1）
 - 日付: 2026-12-02
 - 対象: @tik-choco/mistsign / agreement
 - 本文の「必須」「禁止」「推奨」は採用時の規範案を表す。末尾の未決事項にはこの草案で採用した暫定判断を明記する。
@@ -482,6 +482,8 @@ messageImprint = SHA-256(C(D))、つまり decisionId の sha256: 以降の値�
 
 ### 5.2 保存・合成
 
+同一束にある contents の subjectId 重複は構造エラー（invalid-format）。別々の束にある同一内容は1件にまとめる。件数上限は入力束ごとに重複排除前、合成結果では和集合に適用する。contents の件数上限は subjects と同じ256。参照先のない proof、timestamp、content は attachment-target-mismatch、proof 自体の digest 不一致は content-mismatch。revocations の未知フィールドは既存形式どおり署名対象のまま保持する。
+
 束に独自の署名を必須にしない（収集者の署名がなくても個々の意思表示を検証可能）。未署名のコンテナに順序や集約者の権威を付与しない。改ざんされた署名・対象は検出できるが、有効な意思表示や失効文書・時刻証明の除去は、それが元々存在したと別経路で知っていなければ検出できない。
 
 同じ合意 ID について、再計算結果と C(proposal) が一致する場合のみ、収集時の決定集合を和集合にする。
@@ -501,6 +503,7 @@ trust policy は **提案外** のローカル設定で、束が宣言・緩和�
 | オプション（案） | 意味 |
 | --- | --- |
 | expectedAgreementId | 信頼できる別経路から得た合意 ID と照合。 |
+| previousProposals | 手元にある旧提案を ID → 提案として渡す。各 ID を再計算し、supersedes の鎖を確認する。途中の旧提案が欠けた場合は supersedes-unchecked。旧版の票は引き継がない。 |
 | expectedParties | 期待する DID/role の集合。指定時は提案と完全一致を要求。purpose のローカル許可リストも別途設定可能。 |
 | signers | 既存の allowed signers 一覧をローカルから指定して本人照合を要求（§6.4）。 |
 | requireTimestamp | 全意思表示の確認済み時刻証明を要求。提案の timePolicy を強化できるが緩和不可。 |
@@ -540,7 +543,7 @@ RFC 3161 の検証は tc-sign §7.1 の受理方式に従う（SHA-256 messageIm
 
 判定では署名者の申告時刻による「最後の決定勝ち」を採らない。T も存在時刻の上界であって、複数人の署名の発生順や相互に知った時点を保証しない。
 
-**実装現状**: mistsign/src/verify.ts と timestamp/index.ts は RFC 3161 の検証未実装。現時点の TypeScript 版にこの機能があるとは扱わない。合意設計には証拠の形式を確定し、実装段階では上記の fail-closed 分岐と能力表示を必須とする。署名・時刻証明の単体検証を分離し、将来 RFC 3161 実装に接続する。
+`verifyAgreement` と `verifyDecision` は既定で `@tik-choco/mistsign/timestamp` の `verifyTimestamp` を使う。TSA roots は呼び出し側が渡す（不正なルート証明書は invalid-policy）。ローカルオプション `timestampVerifier` で検証器を差し替えられる。明示的に `null` を指定した場合は検証能力なしとして扱い、確認が必要なときは timestamp-unsupported を返す。
 
 ### 6.3 失効と trust の評価
 
@@ -667,6 +670,14 @@ verifyAgreement(bundleBytes, localContents, trust, now):
 純粋関数としての検証において、同一の提案、決定・証拠集合、ローカル trust、now なら同じ成立ステータス・当事者分類になる。rejected/expired も観測済み証拠に対する判定で、更新前の時計や後から付く適格証拠・失効情報・ローカル設定変更により結果は変わり得る。
 
 ### 6.6 機械可読結果とエラーコード
+
+実装間での判定の境界を次のように定める。
+
+- 委任の形（6フィールド、DID、Timestamp、Signature の字句）が不正なら invalid。party/root または fromId/leaf の対応違いは party-mismatch。対応が正しくても root=leaf、期間・root 署名の検査失敗はその票の invalid-delegation。失効は同じ票にも適用する。
+- 時刻証明の確認能力はローカルのオフライン検証関数で供給する。入力は署名込みの digest 32 byte、token DER、独立した TSA roots、評価時刻。検証済み genTime は UTC の秒または小数1〜9桁で受け取りナノ秒で比較する。トークンの不合格と検証器自体の障害を区別する。timestamp-required の提案は意思表示が0件でも検証能力を要求する。merge の前提検査は署名・構造・添付参照までで、票の適格性は合成後にローカル方針で再計算する。
+- サイズ上限は原文に適用する。JS 値・束内部の単体については C(x) の長さで検査する。深さはコンテナだけを数え、束の一番外側を含める。上限付き自由文・配列が上限を超えれば resource-limit。制御文字は Unicode の Cc、パス区切りは / とバックスラッシュ。JS 値は自身の列挙可能な文字列キーとデータプロパティだけを持つプレーンオブジェクトまたは密な配列からスナップショットを作る。
+- 評価結果の parties と contents は提案順、decisions は decisionId 順。decisionIds はその当事者の適格な全証拠を含む。exclusions、notices、否定の種別は重複を除いたコード順。missingRequirements は all/threshold では不足人数、roles では各要求 role と不足人数（充足なら0）。検査を中断した場合は status と errors を返し、内容照合済みのときは contents と contentStatus も返す。
+- ローカル検証者に旧提案がない場合、supersedes は形式と自己参照だけを検査して supersedes-unchecked を返す。期待当事者の照合対象は DID と role の完全な集合であり、表示名は使わない。
 
 | status | 定義 |
 | --- | --- |
@@ -819,25 +830,40 @@ DID を変更せず、DID の主体に関する属性・本人性を別証拠で
 - .tcsig は従来の署名用 canonical/parse、Verifications、CLI 自動判定、allowed signers の既定 type、共通ベクタをそのまま維持。合意の厳格パースを旧 .tcsig のコードに誤適用しない。tc-sign のフェーズ4の追署名に使う場合も、既存 .tcsig は独立した内容署名として扱う。
 - 提案自体は単なる未署名 JSON なので standalone で表示できても「同意」を保証しない。移送された .msbundle の保存形式は MIME/拡張子だけで信用しない。
 
-**API 境界案（実装は対象外）**:
+**サブパスの責務**
 
 | サブパス | 責務 |
 | --- | --- |
 | @tik-choco/mistsign（既存） | DID、正規化、署名 primitives、旧 .tcsig |
 | /trust（既存） | 委任、失効、allowed signers 等の既存信頼評価 |
-| /agreement | createProposal / parseProposal / agreementId / decide / decisionId / mergeBundles / verifyAgreement。型・生 JSON の厳格検査、署名・適格性・計数。 |
-| /timestamp | 将来の RFC 3161 証拠の取得（明示的ネットワーク呼出し）・検証（オフライン）、共通 primitive |
+| /agreement | 提案の作成・厳格検査、意思表示の署名・検証、束の合成、成立判定。公開関数は下表。 |
+| /timestamp | RFC 3161 証拠のオフライン検証。証拠の取得・配送はホスト側で行う。 |
 | /transport | フェーズ4で注入ノードの配送、依頼と同期。合意検証に通信依存を持ち込まない。 |
 | /elements、/preact | 任意の UI（提案プレビュー、署名、証明状態、集計と競合通知）。フレームワーク非依存のコア。 |
 | /testing | テスト鍵・固定時刻・共通ベクタの読み込み等。 |
 
-既存 `mistsign/src/agreement/index.ts`、transport/index.ts、timestamp/index.ts は現在スタブで、package.json の exports に既にサブパスが用意されている。仕様採択後にそこへ実装する。Web Crypto の Ed25519、既存 bytes.ts/didKey.ts/wire.ts/content.ts/sha256.ts/time.ts/trust/* を再利用し、旧 API の動作を変えない。生 JSON の厳格パースは合意専用のモード／関数として設ける。
+**TypeScript API**（公開元 `@tik-choco/mistsign/agreement`）
+
+| 関数 | 戻り値・意味 |
+| --- | --- |
+| `createProposal(fields: ProposalFields): Proposal` | fields には type/v/nonce 以外を指定。nonce は Web Crypto の getRandomValues で16 byte を生成する。 |
+| `parseProposal(input: ProposalInput): Proposal` / `agreementId(input: ProposalInput): string` | 提案・参照・内包内容を検査し、独立した値または全体の ID を返す。 |
+| `signDecision(p: ProposalInput, choice: Choice, signer: DidSigner, options?: DecisionOptions): Promise<Decision>` | options に signedAt（Date または epoch ms）、party、delegation、comment、extensions、criticalExtensions を指定可能。party の既定は委任の root、直接署名なら signer.did。 |
+| `parseDecision(d: DecisionInput): Decision` / `decisionId(d: DecisionInput): string` | スキーマを検査し、値または署名込みの ID を返す。署名の真偽・適格性は verifyDecision で判定する。 |
+| `verifyDecision(p: ProposalInput, d: DecisionInput, options?: AgreementOptions, attachments?: Attachments): Promise<DecisionResult>` | 提案との拘束と署名を検証し、当該意思表示の eligible、exclusions と根拠を返す。 |
+| `createBundle(p: ProposalInput, decisions?: readonly DecisionInput[], attachments?: Attachments): Promise<Bundle>` | 各証拠の署名・構造・参照を検査して重複を除き、正規順の束を返す。proof の内容は不透明、時刻証明の信頼検証は成立判定時に行う。 |
+| `mergeBundles(inputs: readonly BundleInput[]): Promise<Bundle>` | 1個以上の束を検査して和集合を作る。 |
+| `verifyAgreement(input: BundleInput, options?: AgreementOptions): Promise<AgreementResult>` | §6.6 の status を持つ結果を返す。中断理由は errors。ローカル内容は contents の subjectId をキーに Uint8Array、Blob、File または ReadableStream を渡す。 |
+
+各 Input は該当する文書型、JSON テキスト、または UTF-8 の Uint8Array。外部の生 JSON は字句検査までパーサに任せる。文書の生成・parse・単体検査の失敗は `AgreementError.code`、束の判定は `AgreementResult` で扱う。JSON 文書を保存するときは、既存の prettyJson または canonicalJson を使える。上限に近い束は空白を含む書き出しサイズにも注意する。
 
 ## 10. 共通テストベクタ計画
 
 ### 10.1 ベクタ構造
 
-`tc-sign/testdata/vectors/README.md` にある言語非依存の共通形式を踏襲し、`agreement.json` を追加する案。外側の JSON は UTF-8 BOM なし、LF、2スペース、末尾LF。version はベクタ形式の版。category=agreement、cases は id がカテゴリ内で一意、description は非規範説明、input、expected。既存 vector の seedDerivation と `input.nowMs`、`*Base64`、`*Hex` の規則も踏襲する。
+`test/agreement/agreement.json` は `tc-sign/testdata/vectors/README.md` の言語非依存形式に従う。外側の JSON は UTF-8 BOM なし、LF、2スペース、末尾LF。version はベクタ形式の版。category=agreement、cases は id がカテゴリ内で一意、description は非規範説明、input、expected。既存 vector の seedDerivation と `input.nowMs`、`*Base64`、`*Hex` の規則も踏襲する。
+
+生成は `node scripts/gen-agreement-vectors.mjs`、バイト単位の再生成照合は同コマンドの `--check`。生成器は Node.js 標準ライブラリと既存の公開テスト CA ベクタを使い、agreement 実装を読み込まない。verify の expected.result は照合すべきフィールドの部分集合で、指定された配列は全要素を順に比較する。全項目を記述した all-formed と、時刻証明ケースの完全な time は完全一致で比較する。RFC 3161 は既定の検証器で確認し、`input.timestampCapability="unsupported"` は明示的に検証能力のない場合を再現する。時刻証明の成功ケースにはテスト CA が署名した CMS DER を収録している。`contents[].chunkBase64` と `repeat` の組は同じチャンクを指定回数流すローカル入力の省スペース表現。`signerSeedLabel` は署名者が宣言と異なる鍵を返す負例に使う。
 
 例（提案の ID 検証のケースを抜粋したベクタの形。proposal の実データは §3.1 の内容を JSON 文字列として格納し、下記のプレースホルダーを置換して作成する）:
 

@@ -1,6 +1,4 @@
-/// <reference types="node" />
-import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+/// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest'
 import { canonicalJson, parseStrictJson, didKeyFromEd25519PublicKey, ed25519PublicKeyFromDidKey,
   signFile, signingPayload, timestampDigest, verify } from './index.js'
@@ -8,11 +6,24 @@ import type { ErrorCode, JsonInput, VerifyOptions, VerificationResult, Verificat
 import { verifyDelegation, verifyRevocation } from './trust/index.js'
 import type { DelegationV1 } from './trust/index.js'
 import { createTestSignerFromLabel } from './testing/index.js'
+import { verifyTimestamp } from './timestamp/index.js'
+import type { TimestampFailureCode } from './timestamp/index.js'
+import { hex, sha256 } from './bytes.js'
 
 interface Vector<I, E> { id: string; description: string; input: I; expected: E }
-const directory = new URL('../test/vectors/', import.meta.url)
+const bytes = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+// Inline the original bytes, not parsed JSON or UTF-8 text: SOURCE.json
+// authenticates the exact vendored files (including whitespace and line endings).
+const vectors = import.meta.glob<string>('../test/vectors/*.json', {
+  eager: true, query: '?url&inline', import: 'default',
+})
+function readBytes(filename: string): Uint8Array {
+  const url = vectors['../test/vectors/' + filename]
+  if (!url?.startsWith('data:') || !url.includes(';base64,')) throw new Error('Invalid vector asset: ' + filename)
+  return bytes(url.slice(url.indexOf(',') + 1))
+}
 function readJson<T>(filename: string): T {
-  return JSON.parse(readFileSync(new URL(filename, directory), 'utf8')) as T
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readBytes(filename))) as T
 }
 function load<I, E>(category: string): Vector<I, E>[] {
   const data = readJson<{ version: number; category: string; cases: Vector<I, E>[] }>(category + '.json')
@@ -21,20 +32,19 @@ function load<I, E>(category: string): Vector<I, E>[] {
   }
   return data.cases
 }
-const bytes = (b64: string) => Uint8Array.from(Buffer.from(b64, 'base64'))
 const raw = (text: string | undefined, b64: string | undefined): JsonInput =>
   text !== undefined ? text : bytes(b64!)
-const hex = (value: Uint8Array) => Buffer.from(value).toString('hex')
 const utf8 = (value: string) => new TextEncoder().encode(value)
 interface Valid { valid: boolean }
 
-it('vendored vectors match SOURCE.json hashes', () => {
+it('vendored vectors match SOURCE.json hashes', async () => {
   const manifest = readJson<{ commit: string; dirty: boolean; files: Record<string, string> }>('SOURCE.json')
   expect(manifest.commit).toMatch(/^[0-9a-f]{40,64}$/)
   expect(typeof manifest.dirty).toBe('boolean')
-  expect(Object.keys(manifest.files).sort()).toEqual(readdirSync(directory).filter(f => f.endsWith('.json') && f !== 'SOURCE.json').sort())
+  expect(Object.keys(manifest.files).sort()).toEqual(Object.keys(vectors)
+    .map(path => path.slice('../test/vectors/'.length)).filter(f => f !== 'SOURCE.json').sort())
   for (const [name, digest] of Object.entries(manifest.files)) {
-    expect(createHash('sha256').update(readFileSync(new URL(name, directory))).digest('hex'), name).toBe(digest)
+    expect(hex(await sha256(readBytes(name))), name).toBe(digest)
   }
 })
 
@@ -90,27 +100,69 @@ describe('signature', () => {
   }
 })
 
-// Only these cases require RFC 3161 validation with trust roots.
-// Token absence / unverified tokens / requireTimestamp are still tested.
-const RFC3161_SKIPS = [
-  'timestamp-verified',
-  'malformed-timestamp-with-roots',
-  'timestamp-wrong-root',
-  'timestamp-wrong-imprint',
-  'timestamp-signed-at-boundary',
-  'timestamp-signed-at-outside',
-  'timestamp-late',
-  'timestamp-future-boundary',
-  'timestamp-future-outside',
-  'timestamp-expired-delegation',
-  'real-timestamp',
-  'real-sha1',
-  'revoked-before',
-  'revoked-equal',
-  'revoked-after',
-  'revocation-earliest',
-  'signers-timestamp',
-] as const
+interface TimestampVector { tokenBase64: string; rootsBase64?: string[]; digestHex: string; nowMs: number }
+interface ExpectedTimestamp extends Valid { genTime?: string; tsa?: string; accuracyNs?: number }
+const fromHex = (s: string) => Uint8Array.from(s.match(/../g)!, byte => parseInt(byte, 16))
+describe('timestamp', () => {
+  const failures: Record<string, TimestampFailureCode> = {
+    apple: 'timestamp-algorithm', 'imprint-mismatch': 'timestamp-imprint', 'wrong-root': 'timestamp-chain',
+    truncated: 'timestamp-malformed', future: 'timestamp-future',
+  }
+  const cases = load<TimestampVector, ExpectedTimestamp>('timestamp')
+  it('replays all 10 upstream timestamp cases', () => expect(cases).toHaveLength(10))
+  for (const { id, input, expected } of cases) {
+    it(id, async () => {
+      const result = await verifyTimestamp(bytes(input.tokenBase64), {
+        digest: fromHex(input.digestHex), roots: input.rootsBase64?.map(bytes), now: input.nowMs,
+      })
+      if (!expected.valid) expect(result).toEqual({ status: 'unverified', reason: failures[id] })
+      else expect(result).toEqual({
+        ...(input.rootsBase64 ? { status: 'verified' } : { status: 'unverified', reason: 'timestamp-no-roots' }),
+        genTime: expected.genTime, tsa: expected.tsa,
+        ...(expected.accuracyNs === undefined ? {} : { accuracyNs: BigInt(expected.accuracyNs) }),
+      })
+    })
+  }
+
+  it('reads DER, PEM text and multiple certificates per PEM bundle', async () => {
+    const { input, expected } = cases.find(c => c.id === 'digicert')!
+    const pem = new TextDecoder().decode(bytes(input.rootsBase64![0]))
+    const der = bytes(pem.split('-----')[2].replace(/\s/g, ''))
+    for (const root of [der, pem, pem.trimEnd() + '\n' + pem]) {
+      expect(await verifyTimestamp(bytes(input.tokenBase64), {
+        digest: fromHex(input.digestHex), now: input.nowMs, roots: [root],
+      })).toMatchObject({ status: 'verified', genTime: expected.genTime })
+    }
+  })
+
+  it('contains parser and crypto errors on seeded truncations and bit flips', async () => {
+    const { input } = cases.find(c => c.id === 'digicert')!
+    const token = bytes(input.tokenBase64)
+    const options = { digest: fromHex(input.digestHex), now: input.nowMs, roots: input.rootsBase64!.map(bytes) }
+    let state = 0x3161
+    const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0)
+    for (let i = 0; i < 96; i++) {
+      const cut = token.subarray(0, next() % token.length)
+      expect((await verifyTimestamp(cut, options)).status).toBe('unverified')
+      const mutated = token.slice()
+      mutated[next() % mutated.length] ^= 1 << (next() % 8)
+      // Some flips only affect an unused embedded certificate.
+      expect(['unverified', 'verified']).toContain((await verifyTimestamp(mutated, options)).status)
+    }
+  })
+
+  it('bounds DER length and depth and rejects indefinite or overflowing lengths', async () => {
+    const options = { digest: new Uint8Array(32) }
+    let deep = Uint8Array.of(5, 0)
+    for (let i = 0; i < 40; i++) deep = Uint8Array.of(0x30, deep.length, ...deep)
+    for (const token of [deep, Uint8Array.of(0x30, 0x80, 0, 0), Uint8Array.of(0x30, 0x84, 255, 255, 255, 255)]) {
+      expect(await verifyTimestamp(token, options)).toEqual({ status: 'unverified', reason: 'timestamp-malformed' })
+    }
+    expect(await verifyTimestamp(new Uint8Array(65537), options)).toEqual({ status: 'unverified', reason: 'timestamp-too-large' })
+    expect(await verify({ signature: '{}', options: { tsaRoots: ['invalid PEM'] } }))
+      .toEqual({ status: 'error', exitCode: 1, diagnostic: 'timestamp-roots' })
+  })
+})
 
 // Our codes are part of the API, independently of the upstream Japanese
 // diagnostic strings. These case IDs fix the intended code semantics.
@@ -141,6 +193,16 @@ const EXPECTED_CODES: Record<string, ErrorCode> = {
   'future-outside': 'future-signed-at',
   'timestamp-required': 'timestamp-required',
   'timestamp-unverified-required': 'timestamp-required',
+  'malformed-timestamp-with-roots': 'timestamp-malformed',
+  'timestamp-wrong-root': 'timestamp-chain',
+  'timestamp-wrong-imprint': 'timestamp-imprint',
+  'timestamp-signed-at-outside': 'signed-at-after-timestamp',
+  'timestamp-future-outside': 'timestamp-future',
+  'timestamp-expired-delegation': 'expect-mismatch',
+  'real-sha1': 'timestamp-algorithm',
+  'revoked-equal': 'revoked-at-timestamp',
+  'revoked-after': 'revoked-at-timestamp',
+  'revocation-earliest': 'revoked-at-timestamp',
   'revoked-no-timestamp': 'revoked-without-timestamp',
   'revocation-invalid-delegation': 'revoked-without-timestamp',
   'revocation-input-error': 'invalid-revocation',
@@ -172,13 +234,9 @@ interface VerifyVector {
 }
 describe('verify', () => {
   const cases = load<VerifyVector, { status: VerificationStatus; exitCode: number; result?: ExpectedResult }>('verify')
-  it('RFC 3161-only skip list matches fixture requirements exactly', () => {
-    expect(cases.filter(c => c.input.timestampBase64 !== undefined && c.input.rootsBase64 !== undefined)
-      .map(c => c.id).sort()).toEqual([...RFC3161_SKIPS].sort())
-  })
+  it('replays all 80 upstream verify cases (including the timestamp cases)', () => expect(cases).toHaveLength(80))
   for (const { id, input, expected } of cases) {
-    const skip = (RFC3161_SKIPS as readonly string[]).includes(id)
-    it.skipIf(skip)(id, async () => {
+    it(id, async () => {
       const options: VerifyOptions = {
         now: input.nowMs, expect: input.expect, requireTimestamp: input.requireTimestamp,
         timestamp: input.timestampBase64 === undefined ? undefined : bytes(input.timestampBase64),
@@ -201,7 +259,8 @@ describe('verify', () => {
         expect(machine).toStrictEqual(goMachine)
         expect(notices).toHaveLength(goNotices.length)
         expect(errors).toHaveLength(goErrors.length)
-        expect(notices).toEqual(goNotices.map(() => 'signer-period-self-declared'))
+        const late = ['timestamp-late', 'timestamp-future-boundary', 'timestamp-expired-delegation'].includes(id)
+        expect(notices).toEqual(goNotices.map(() => late ? 'timestamp-late' : 'signer-period-self-declared'))
         expect(errors).toEqual(EXPECTED_CODES[id] === undefined ? [] : [EXPECTED_CODES[id]])
       }
     })
