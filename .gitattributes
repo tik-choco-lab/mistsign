@@ -1,0 +1,2 @@
+# Preserve the exact upstream bytes and hashes recorded in SOURCE.json.
+test/vectors/*.json -text

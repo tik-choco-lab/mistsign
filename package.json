@@ -1,0 +1,84 @@
+{
+  "name": "@tik-choco/mistsign",
+  "version": "0.0.0",
+  "description": "Browser-oriented electronic signatures, trust evaluation, and multi-party agreements with injectable mistlib transport.",
+  "type": "module",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tik-choco-lab/mistsign.git"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./trust": {
+      "types": "./dist/trust/index.d.ts",
+      "default": "./dist/trust/index.js"
+    },
+    "./agreement": {
+      "types": "./dist/agreement/index.d.ts",
+      "default": "./dist/agreement/index.js"
+    },
+    "./transport": {
+      "types": "./dist/transport/index.d.ts",
+      "default": "./dist/transport/index.js"
+    },
+    "./timestamp": {
+      "types": "./dist/timestamp/index.d.ts",
+      "default": "./dist/timestamp/index.js"
+    },
+    "./elements": {
+      "types": "./dist/elements/index.d.ts",
+      "default": "./dist/elements/index.js"
+    },
+    "./preact": {
+      "types": "./dist/preact/index.d.ts",
+      "default": "./dist/preact/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
+    "./ui.css": "./dist/preact/ui.css"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.ja.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "./dist/elements/**/*.js",
+    "./dist/preact/ui.css"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/preact/ui.css','dist/preact/ui.css')\"",
+    "test": "vitest run",
+    "vectors:sync": "node scripts/sync-vectors.mjs",
+    "typecheck": "tsc --noEmit",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4",
+    "preact": "^10.29.1",
+    "typescript": "~6.0.2",
+    "vitest": "^4.0.0"
+  },
+  "peerDependencies": {
+    "@tik-choco/mistseed": "^0.2.0",
+    "preact": "^10.0.0"
+  },
+  "peerDependenciesMeta": {
+    "preact": {
+      "optional": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

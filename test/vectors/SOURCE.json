@@ -1,0 +1,15 @@
+{
+  "repository": "tc-sign",
+  "path": "testdata/vectors",
+  "commit": "801aab2fe6a35743abca126186b011a411614ced",
+  "dirty": false,
+  "files": {
+    "delegation.json": "e71a060847a148b1a3ed12c91720b21faf7b21b2cb46d7e505fd06c5385642c7",
+    "didkey.json": "38760a39ce9874f80d7f0f303bcdb559ed44254e002e52e21cdbf3cda1b6a038",
+    "revocation.json": "7c3560e52d3b513ab6faae614767d493a29f93dac9883255be8266d39fc7eec8",
+    "signature.json": "0f2a905f9f35e25612eb1243f86c5bac047c268696d86f3a62fa968eb7f459dd",
+    "stablejson.json": "84adf01067ba371a5f5945b09350199a764cdc6a7b79aeb1c02a0089aea9eee2",
+    "timestamp.json": "c671b7504e18171cffed42ef703d3e3f95f91ce0cfa81f44fd53c8c6a5330e57",
+    "verify.json": "21b577f3120402e680b7ec25f949e2e700096f63dd0adf1781fa42cc05bba426"
+  }
+}
