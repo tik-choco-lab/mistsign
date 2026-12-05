@@ -15,28 +15,26 @@
 
 ---
 
-mistsign 是基于 Go CLI [tc-sign](https://github.com/tik-choco/tc-sign) 的
-浏览器端 TypeScript 库，目前仍在开发中。目标是让任何 Web 应用都能集成文件和数据的
-电子签名、签名验证、信任评估以及多方合议。
+mistsign 是基于 Go CLI [tc-sign](https://github.com/tik-choco/tc-sign) 的浏览器端
+TypeScript 库，为 Web 应用提供文件和数据的电子签名、签名验证、信任评估以及多方合议。
 
-接受与 [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 兼容的
-DidSigner、DelegationV1 类型，实现与 tc-sign 兼容的规范化 JSON，并计划通过
-[mistlib](https://github.com/tik-choco-lab/mistlib) 请求和收集签名。mistlib 节点由宿主应用注入，
-本库不直接依赖 mistlib 节点的具体实现。
+本库接受与 [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 兼容的
+`DidSigner` 和 `DelegationV1` 类型，支持 Ed25519 `did:key` 和与 tc-sign 兼容的规范化 JSON。
 
 ## 特性
 
 |  |  |
 | --- | --- |
-| **签名** | 对文件和数据进行签名和验证 |
-| **信任** | 评估签名和签名者的可信度 |
-| **合议** | 收集签名并按 M-of-N 策略进行判定 |
-| **传输** | 通过 mistlib 请求和收集签名 |
-| **可移植 UI** | 不依赖框架的 Web Components 与可选的 Preact 集成 |
+| **签名** | 创建和验证分离签名（`.tcsig` v1） |
+| **信任** | 根据委托、撤销和允许签名者列表进行评估 |
+| **时间戳** | 验证 RFC 3161 时间戳令牌 |
+| **合议** | 创建提案、签署决定、打包证据，并按 M-of-N 等规则判定是否成立 |
+| **传输** | 通过 mistlib 请求和收集签名（计划中） |
+| **可移植 UI** | 不依赖框架的 Web Components 与可选的 Preact 集成（计划中） |
 
 ## 安装
 
-软件包尚未发布。计划发布后的安装命令为：
+`@tik-choco/mistsign` 0.1.0 已在 npm 上发布。
 
 ```sh
 npm install @tik-choco/mistsign
@@ -44,8 +42,7 @@ npm install @tik-choco/mistsign
 
 ## 用法
 
-第一阶段支持 tc-sign 的 `.tcsig` v1 格式（`type: tc-sign:signature`）。
-新格式将使用 `mistsign:*` 类型名称。
+分离签名采用 tc-sign 的 `.tcsig` v1 格式（`type: tc-sign:signature`）。
 
 ```ts
 import { signFile, verify, type DidSigner } from '@tik-choco/mistsign'
@@ -72,28 +69,36 @@ ReadableStream<Uint8Array>，此时需显式传入 `{ name: 'report.pdf' }` 等�
 允许签名者列表、委托和撤销检查可通过 `@tik-choco/mistsign/trust` 使用。
 
 支持提供 Web Crypto Ed25519 的浏览器和 Node.js 22 及以上版本。
-RFC 3161 验证尚未实现，签名时间视为自行声明；`requireTimestamp: true`
-会拒绝未验证的时间戳，同时提供令牌和 TSA 信任根时也会安全地拒绝验证。
+
+要验证 RFC 3161 时间戳，请将 DER 编码的令牌通过 `options.timestamp` 传给 `verify`，
+并通过 `options.tsaRoots` 提供时间戳机构（TSA）的受信任根证书。验证过程会检查 CMS 签名、
+ESS 属性和 X.509 证书链，并以通过验证的 `genTime` 作为核查委托、撤销和允许签名者列表的时间依据。
+如果令牌未能通过基于所提供信任根的验证，`verify` 会返回 `invalid`。默认情况下，省略令牌或信任根时，
+`verify` 会使用签名者自行声明的签名时间。可设置 `requireTimestamp: true`，要求时间戳通过验证。
+
+合议 API 支持创建 `mistsign:agreement` v1 提案，为接受、拒绝或撤回决定签名，将决定和相关证据
+打包，再通过 `verifyAgreement` 判定是否满足提案的成立条件。详见 [合议规范](docs/AGREEMENT.md)。
 
 ## API
 
-软件包入口（第一阶段已实现 `.`、`./trust` 和 `./testing`）：
+软件包入口
 
 | 子路径 | 作用 |
 | --- | --- |
-| `.` | 签名和验证 |
-| `./trust` | 信任评估 |
-| `./agreement` | M-of-N 合议 |
-| `./transport` | 签名请求与收集 |
-| `./timestamp` | 时间戳证据及验证 |
-| `./elements` | Web Components |
-| `./preact` | 可选的 Preact UI 和 Hooks |
+| `.` | 签名、验证、Ed25519 `did:key` 和规范化 JSON |
+| `./trust` | 委托、撤销和允许签名者列表 |
+| `./agreement` | 提案、签署决定、证据打包和成立判定 |
+| `./transport` | 签名请求与收集（计划中，仅预留入口） |
+| `./timestamp` | RFC 3161 时间戳验证 |
+| `./elements` | Web Components（计划中，仅预留入口） |
+| `./preact` | 可选的 Preact UI 和 Hooks（计划中，仅预留入口） |
 | `./testing` | 测试工具 |
-| `./ui.css` | UI 样式 |
+| `./ui.css` | UI 样式（计划中，样式表为空） |
 
 ## 配置
 
-mistlib 节点由宿主应用提供，不强制使用特定的 Web 框架。
+核心功能不依赖 Web 框架。计划中的签名请求与收集功能将使用由宿主应用提供的
+[mistlib](https://github.com/tik-choco-lab/mistlib) 节点。
 
 ## 从源码构建
 
@@ -109,8 +114,8 @@ npm run build
 
 ## 状态
 
-仍在积极开发中。第一阶段已实现分离签名、验证和信任评估。
-时间戳验证、合议、传输与 UI 仍在计划中。
+仍在开发中。已实现分离签名的创建与验证、信任评估、RFC 3161 时间戳验证和合议。
+传输与 UI 仍在计划中。
 
 ## 许可
 

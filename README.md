@@ -15,29 +15,28 @@ English · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
 ---
 
-mistsign is a browser-oriented TypeScript library under development, based on the Go CLI
-[tc-sign](https://github.com/tik-choco/tc-sign). It aims to bring electronic signatures for
-files and data, signature verification, trust evaluation, and multi-party agreements to any web app.
+mistsign is a browser-oriented TypeScript library based on the Go CLI
+[tc-sign](https://github.com/tik-choco/tc-sign). It brings electronic signatures for
+files and data, signature verification, trust evaluation, and multi-party agreements to web apps.
 
 It accepts [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed)-compatible
-DidSigner and DelegationV1 types, implements tc-sign-compatible canonical JSON,
-and will assume
-[mistlib](https://github.com/tik-choco-lab/mistlib) for requesting and collecting signatures.
-The host app will inject its mistlib node; the library will not depend directly on a mistlib node implementation.
+`DidSigner` and `DelegationV1` types and supports Ed25519 `did:key` and
+tc-sign-compatible canonical JSON.
 
 ## Features
 
 |  |  |
 | --- | --- |
-| **Signatures** | Sign and verify files and data |
-| **Trust** | Evaluate the trust of signatures and signers |
-| **Agreements** | Collect signatures and evaluate M-of-N policies |
-| **Transport** | Request and collect signatures via mistlib |
-| **Portable UI** | Framework-independent Web Components and optional Preact integration |
+| **Signatures** | Create and verify detached `.tcsig` v1 signatures |
+| **Trust** | Evaluate delegations, revocations, and allowed signers |
+| **Timestamps** | Verify RFC 3161 timestamp tokens |
+| **Agreements** | Create proposals, sign decisions, bundle evidence, and evaluate policies such as M-of-N |
+| **Transport** | Request and collect signatures via mistlib (planned) |
+| **Portable UI** | Framework-independent Web Components and optional Preact integration (planned) |
 
 ## Install
 
-The package is not published yet. The planned installation command is:
+`@tik-choco/mistsign` 0.1.0 is available on npm.
 
 ```sh
 npm install @tik-choco/mistsign
@@ -45,8 +44,7 @@ npm install @tik-choco/mistsign
 
 ## Usage
 
-Phase 1 supports tc-sign's `.tcsig` v1 format (`type: tc-sign:signature`).
-New formats will use `mistsign:*` type names.
+Detached signatures use tc-sign's `.tcsig` v1 format (`type: tc-sign:signature`).
 
 ```ts
 import { signFile, verify, type DidSigner } from '@tik-choco/mistsign'
@@ -75,29 +73,39 @@ valid signature is `signer-unconfirmed`. Allowed signers, delegations and
 revocation checks are available via `@tik-choco/mistsign/trust`.
 
 Supported environments are browsers with Web Crypto Ed25519 and Node.js 22+.
-RFC 3161 verification is not implemented yet: signing time is self-declared,
-`requireTimestamp: true` rejects unconfirmed timestamps, and supplying a token
-with TSA trust roots fails closed.
+
+For RFC 3161 verification, pass a DER-encoded token as `options.timestamp` and trusted
+timestamp authority (TSA) root certificates as `options.tsaRoots` to `verify`. Verification
+checks the CMS signature, ESS attributes, and the X.509 certificate chain. A verified
+`genTime` is used to evaluate delegations, revocations, and allowed signers. A token
+that fails verification against the supplied roots yields `invalid`. By default,
+omitting either the token or the roots leaves the signing time self-declared. Set
+`requireTimestamp: true` to require a verified timestamp.
+
+The agreement API creates `mistsign:agreement` v1 proposals, signs accept, reject,
+or withdraw decisions, and bundles the decisions and supporting evidence.
+`verifyAgreement` checks whether the proposal's formation rules are met. See the [agreement specification](docs/AGREEMENT.md).
 
 ## API
 
-Package entry points (phase 1 implements `.`, `./trust` and `./testing`):
+Package entry points
 
 | Subpath | Responsibility |
 | --- | --- |
-| `.` | Signing and verification |
-| `./trust` | Trust evaluation |
-| `./agreement` | M-of-N agreements |
-| `./transport` | Signature requests and collection |
-| `./timestamp` | Timestamp evidence and verification |
-| `./elements` | Web Components |
-| `./preact` | Optional Preact UI and hooks |
+| `.` | Signing, verification, Ed25519 `did:key`, and canonical JSON |
+| `./trust` | Delegations, revocations, and allowed signers |
+| `./agreement` | Proposals, signed decisions, evidence bundles, and formation checks |
+| `./transport` | Signature requests and collection (planned, empty entry point) |
+| `./timestamp` | RFC 3161 timestamp verification |
+| `./elements` | Web Components (planned, empty entry point) |
+| `./preact` | Optional Preact UI and hooks (planned, empty entry point) |
 | `./testing` | Test utilities |
-| `./ui.css` | UI styles |
+| `./ui.css` | UI styles (planned, empty stylesheet) |
 
 ## Configuration
 
-The host app will supply the mistlib node. No specific web framework will be required.
+The core is framework-independent. The planned signature transport will use a
+[mistlib](https://github.com/tik-choco-lab/mistlib) node supplied by the host app.
 
 ## Build from source
 
@@ -113,9 +121,9 @@ them from a sibling `../tc-sign` checkout, run `npm run vectors:sync`.
 
 ## Status
 
-Under active development. Phase 1 implements detached signatures, verification
-and trust evaluation. Timestamp verification, agreements, transport and UI
-remain planned.
+Under active development. Detached signing and verification, trust evaluation,
+RFC 3161 timestamp verification, and agreements are implemented. Transport and
+UI are planned.
 
 ## License
 

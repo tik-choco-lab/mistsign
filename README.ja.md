@@ -16,27 +16,26 @@
 ---
 
 mistsign は Go 製 CLI [tc-sign](https://github.com/tik-choco/tc-sign) を基にした、
-開発中のブラウザ向け TypeScript ライブラリ。ファイル・データへの電子署名、署名の検証、
-信頼の判定、複数人の合意を、どの Web アプリにも導入できることを目指す。
+ブラウザ向けの TypeScript ライブラリ。ファイル・データへの電子署名、署名の検証、
+信頼の判定、複数人の合意を Web アプリに組み込める。
 
-[mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 互換の DidSigner・DelegationV1 型を受け付け、
-tc-sign 互換の正規化 JSON を実装する。署名の依頼・回収には
-[mistlib](https://github.com/tik-choco-lab/mistlib) を前提とする。mistlib ノードは
-アプリ側から注入し、ライブラリは mistlib ノードの実装に直接依存しない。
+[mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 互換の `DidSigner`・`DelegationV1` 型を受け付け、
+Ed25519 の `did:key` と tc-sign 互換の正規化 JSON に対応している。
 
 ## 特徴
 
 |  |  |
 | --- | --- |
-| **署名** | ファイル・データへの署名と検証 |
-| **信頼** | 署名・署名者の信頼判定 |
-| **合意** | 署名の収集と M-of-N ポリシーによる判定 |
-| **通信** | mistlib 経由の署名の依頼・回収 |
-| **ポータブルな UI** | フレームワーク非依存の Web Components と任意の Preact 連携 |
+| **署名** | 分離署名（`.tcsig` v1）の作成と検証 |
+| **信頼** | 委任・失効・署名者一覧に基づく判定 |
+| **時刻証明** | RFC 3161 の時刻証明トークンの検証 |
+| **合意** | 提案の作成、意思表示への署名、証拠の取りまとめ、M-of-N などの成立条件の判定 |
+| **通信** | mistlib 経由の署名の依頼・回収（予定） |
+| **ポータブルな UI** | フレームワーク非依存の Web Components と任意の Preact 連携（予定） |
 
 ## 導入
 
-パッケージは未公開。公開後の導入コマンドは次の予定。
+`@tik-choco/mistsign` 0.1.0 は npm で公開済み。
 
 ```sh
 npm install @tik-choco/mistsign
@@ -44,8 +43,7 @@ npm install @tik-choco/mistsign
 
 ## 使い方
 
-フェーズ 1 では tc-sign の `.tcsig` v1 形式（`type: tc-sign:signature`）に対応している。
-新しい形式には `mistsign:*` という type 名を使う。
+分離署名には tc-sign の `.tcsig` v1 形式（`type: tc-sign:signature`）を使う。
 
 ```ts
 import { signFile, verify, type DidSigner } from '@tik-choco/mistsign'
@@ -72,29 +70,38 @@ async function signAndVerify(file: File, signer: DidSigner, expectedDid: string)
 署名者一覧・委任・失効の判定は `@tik-choco/mistsign/trust` でも利用できる。
 
 対応環境は Web Crypto Ed25519 を備えたブラウザと Node.js 22 以上。
-RFC 3161 の検証は未実装で、署名時刻は自己申告として扱う。
-`requireTimestamp: true` は未確認の時刻証明を拒否し、トークンと TSA の信頼ルートが
-指定された場合も安全側に倒して拒否する。
+
+RFC 3161 の時刻証明を検証するには、DER 形式のトークンを `options.timestamp`、時刻認証局
+（TSA）の信頼ルート証明書を `options.tsaRoots` として `verify` に渡す。CMS の署名、ESS 属性、
+X.509 の証明書チェーンを検証し、確認できた `genTime` を委任・失効・署名者一覧の判定時刻に使う。
+指定した信頼ルートでトークンを検証できなければ、`verify` は `invalid` を返す。
+既定では、トークンか信頼ルートを省略すると自己申告の署名時刻を使う。検証済みの時刻証明を必須にするには
+`requireTimestamp: true` を指定する。
+
+合意 API では `mistsign:agreement` v1 の提案を作成し、承認・拒否・撤回の意思表示に署名できる。
+意思表示と関連する証拠を束ね、`verifyAgreement` で提案の成立条件を満たすか判定する。
+詳細は [合意の仕様](docs/AGREEMENT.md) を参照。
 
 ## API
 
-パッケージのエントリポイント（フェーズ 1 では `.`、`./trust`、`./testing` を実装）:
+パッケージのエントリポイント
 
 | サブパス | 役割 |
 | --- | --- |
-| `.` | 署名・検証 |
-| `./trust` | 信頼判定 |
-| `./agreement` | M-of-N の合意 |
-| `./transport` | 署名の依頼・回収 |
-| `./timestamp` | タイムスタンプの証拠と検証 |
-| `./elements` | Web Components |
-| `./preact` | 任意の Preact UI とフック |
+| `.` | 署名・検証、Ed25519 の `did:key`、正規化 JSON |
+| `./trust` | 委任・失効・署名者一覧 |
+| `./agreement` | 提案、意思表示への署名、証拠の取りまとめ、成立判定 |
+| `./transport` | 署名の依頼・回収（予定、エントリのみ） |
+| `./timestamp` | RFC 3161 の時刻証明の検証 |
+| `./elements` | Web Components（予定、エントリのみ） |
+| `./preact` | 任意の Preact UI とフック（予定、エントリのみ） |
 | `./testing` | テスト用ユーティリティ |
-| `./ui.css` | UI スタイル |
+| `./ui.css` | UI スタイル（予定、空のスタイルシート） |
 
 ## 設定
 
-mistlib ノードはアプリ側から提供する。特定の Web フレームワークは必須としない。
+コア機能は Web フレームワークに依存しない。今後の署名の依頼・回収には、アプリ側が提供する
+[mistlib](https://github.com/tik-choco-lab/mistlib) ノードを使う予定。
 
 ## ソースからのビルド
 
@@ -110,8 +117,8 @@ npm run build
 
 ## ステータス
 
-開発途上。フェーズ 1 の分離署名・検証・信頼判定は実装済み。
-時刻証明の検証、合意、通信、UI は今後の予定。
+開発途上。分離署名の作成と検証、信頼判定、RFC 3161 の時刻証明の検証、合意は実装済み。
+通信と UI は今後の予定。
 
 ## ライセンス
 
