@@ -119,6 +119,15 @@ npm run build
 The checked-in common vectors are tested without a tc-sign checkout. To refresh
 them from a sibling `../tc-sign` checkout, run `npm run vectors:sync`.
 
+### Preparing a release
+
+On `develop`, run `just publish status` to check the current and next versions.
+Use `just publish beta` or `just publish stable` to bump the version, run the checks,
+and push the release commit to `develop`. Add `--dry-run` to preview the version
+and commands. Add `--push` to also run `guru merge main`, or run it later from
+`develop`. CI stages the package on npm as `next` for beta or `latest` for stable and creates the `v<version>` tag.
+A maintainer approves it under **Staged Packages** on npmjs.com or with `npm stage approve <id>`.
+
 ## Status
 
 Under active development. Detached signing and verification, trust evaluation,

@@ -115,6 +115,15 @@ npm run build
 リポジトリに同梱した共通ベクタは tc-sign のチェックアウトなしでテストできる。
 隣接する `../tc-sign` から更新する場合は `npm run vectors:sync` を実行する。
 
+### リリース準備
+
+`develop` で `just publish status` を実行し、現在と次のバージョンを確認する。
+`just publish beta` または `just publish stable` でバージョンを更新し、検証後にリリースコミットを
+`develop` に push する。予定のバージョンとコマンドを確認するには `--dry-run` を付ける。
+`--push` を付けると続けて `guru merge main` を実行する。後から `develop` 上で実行することもできる。
+CI は npm に beta 版を `next`、安定版を `latest` として公開待ちにし、`v<version>` タグを作成する。
+メンテナは npmjs.com の **Staged Packages** または `npm stage approve <id>` で承認する。
+
 ## ステータス
 
 開発途上。分離署名の作成と検証、信頼判定、RFC 3161 の時刻証明の検証、合意は実装済み。

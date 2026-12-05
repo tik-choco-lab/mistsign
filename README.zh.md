@@ -112,6 +112,14 @@ npm run build
 仓库内置的共享测试向量无需检出 tc-sign 即可测试。要从相邻的
 `../tc-sign` 仓库更新向量，请运行 `npm run vectors:sync`。
 
+### 发布准备
+
+在 `develop` 分支运行 `just publish status`，查看当前版本和下一版本。
+运行 `just publish beta` 或 `just publish stable` 更新版本，通过检查后将发布提交推送到 `develop`。
+添加 `--dry-run` 可以预览版本和命令。添加 `--push` 会接着运行 `guru merge main`，也可以稍后在
+`develop` 分支运行该命令。CI 将 npm 上的 beta 版以 `next`、稳定版以 `latest` 暂存待发布，并创建 `v<version>` 标签。
+维护者可在 npmjs.com 的 **Staged Packages** 页面或通过 `npm stage approve <id>` 批准发布。
+
 ## 状态
 
 仍在开发中。已实现分离签名的创建与验证、信任评估、RFC 3161 时间戳验证和合议。

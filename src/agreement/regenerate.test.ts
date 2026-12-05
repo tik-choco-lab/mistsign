@@ -7,7 +7,7 @@ import { expect, it } from 'vitest'
 
 it('recreates every byte, including formatting and the final LF', () => {
   const generator = fileURLToPath(new URL('../../scripts/gen-agreement-vectors.mjs', import.meta.url))
-  execFileSync(process.execPath, [generator, '--check'])
+  execFileSync(process.execPath, [generator, '--check'], { stdio: ['ignore', 'pipe', 'pipe'] })
 })
 
 it('pins the signed preimage and ID of the draft example independently of either serializer', () => {
