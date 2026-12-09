@@ -90,6 +90,36 @@ describe('interop with MISTL and the mistsign CLI', () => {
       expect(outcome.result.revocationNotices).toHaveLength(1)
     })
 
+    it('applies the earliest root revocation across documents and keeps it in a newer cumulative one', async () => {
+      const later = '2026-12-09T15:00:00.000Z'
+      const first = (await testRevocation(keys.mistlRoot.seedLabel, keys.cliLeaf.did)).text
+      // The newer document keeps the earlier entry and adds another leaf, as `mistl key revoke` does.
+      const cumulative = (await testRevocation(keys.mistlRoot.seedLabel, [
+        { leaf: keys.cliLeaf.did, revokedAt: REVOKED_AT },
+        { leaf: keys.libraryLeaf.did, revokedAt: later },
+      ], later)).text
+      // A conflicting document with a later time for the same leaf does not move the revocation.
+      const conflicting = (await testRevocation(keys.mistlRoot.seedLabel, [{ leaf: keys.cliLeaf.did, revokedAt: later }], later)).text
+      for (const docs of [[cumulative], [first, cumulative], [conflicting, first]]) {
+        const outcome = await check(data.signatures.cliDelegated.tcsig, content(), ROOT, NOW, docs)
+        expect(outcome.status).toBe('invalid')
+        if (outcome.status !== 'invalid') continue
+        expect(outcome.result.revocation).toMatchObject({ issuer: ROOT, revokedAt: REVOKED_AT })
+      }
+      expect((await check(data.signatures.libraryDelegated.tcsig, content(), ROOT, NOW, [first])).status).toBe('verified')
+      expect((await check(data.signatures.libraryDelegated.tcsig, content(), ROOT, NOW, [cumulative])).status).toBe('invalid')
+    })
+
+    it('verifies after dropping documents that fail verifyRevocation', async () => {
+      const good = (await testRevocation(keys.mistlRoot.seedLabel, keys.cliLeaf.did)).text
+      const fetched = ['{"type":"tc-sign:revocation","v":1}', good]
+      expect((await check(data.signatures.cliDelegated.tcsig, content(), ROOT, NOW, fetched)).status).toBe('error')
+      const kept: string[] = []
+      for (const doc of fetched) if (await verifyRevocation(doc)) kept.push(doc)
+      expect(kept).toEqual([good])
+      expect((await check(data.signatures.cliDelegated.tcsig, content(), ROOT, NOW, kept)).status).toBe('invalid')
+    })
+
     it('rejects a tampered revocation document', async () => {
       const { wire } = await testRevocation(keys.mistlRoot.seedLabel, keys.cliLeaf.did)
       const tampered = { ...wire, revoked: [{ leaf: keys.libraryLeaf.did, revokedAt: REVOKED_AT }] }

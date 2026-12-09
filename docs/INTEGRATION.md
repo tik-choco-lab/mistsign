@@ -93,8 +93,11 @@ async function checkMistlSignature(signature: Uint8Array, file: File, mistlRootD
 - 委任の有効期間は署名日時（`signedAt`）で判定する。時刻証明がない場合、`signedAt` は署名者の自己申告になる。
   期限内の時刻を証明するには、mistsign CLI の `--timestamp` か `mistsign timestamp` で RFC 3161 の時刻証明を付け、
   ライブラリでは `options.timestamp` と `options.tsaRoots` を渡す。
-- 失効文書（`tc-sign:revocation`）は root の鍵で署名する。MISTL は今は失効文書を作れないので、
-  MISTL の root から出した委任は短い `--ttl` で範囲を限る。
+- 失効文書（`tc-sign:revocation`）は root の鍵で署名する。MISTL の root から出した委任は、
+  `mistl key revoke` がある版の MISTL で失効させる（後述）。ルート鍵を MISTL の外に書き出して
+  `mistsign key revoke` で署名する方法は、鍵の置き場所を増やすので使わない。`mistsign key revoke` は
+  mistsign 自身の鍵が root のとき（leaf への委任を mistsign で出したとき）に使う。
+  `mistl key revoke` がない版では、委任を短い `--ttl` で限る。
 - 検証では、失効文書を `--revocations`（ライブラリでは `options.revocations`）で渡す。
   root が失効させた leaf の署名は、失効より前の時刻を時刻証明で示せない限り無効になる（`revoked-without-timestamp`）。
   root 以外が出した失効文書は無効にせず、`revocationNotices` に載るだけになる。
@@ -110,6 +113,41 @@ async function checkMistlSignature(signature: Uint8Array, file: File, mistlRootD
   "issuedAt": "2026-12-09T14:00:00.000Z",
   "revoked": [{ "leaf": "did:key:z6Mk...（leaf）", "revokedAt": "2026-12-09T14:00:00.000Z", "reason": "key compromised" }],
   "signature": "..."
+}
+```
+
+## 失効の発行・配布・取得・検証
+
+失効文書は署名済みの JSON ファイルで、配布の仕組みは mistsign にも MISTL にもない。
+発行した人が、署名を確かめる人に配る。新しい仕組みは足さず、次の役割で扱う。
+
+| 段階 | 担当 | 方法 |
+| --- | --- | --- |
+| 発行 | MISTL（root の鍵を持つ） | `mistl key revoke --leaf <leaf DID> [--at <時刻>] [--reason <理由>] -o revocations.json`。署名は MISTL のデーモンが行い、ルート鍵は外に出ない |
+| 発行 | mistsign CLI（mistsign の鍵が root のとき） | `mistsign key revoke --leaf <leaf DID> ... -o revocations.json` |
+| 配布 | 発行した人 | 署名と一緒に置く、Web サイトや共有フォルダーに置くなど、root DID を伝えたのと同じ信頼できる経路で渡す。文書は root の署名で守られるので、置き場所自体は改変から守らなくてよい |
+| 取得 | 検証する人・ホストアプリ | 受け取ったファイルを読む。ライブラリはネットワークから取りに行かないので、取得するかどうかと取得元はホストアプリが決める |
+| 検証 | mistsign CLI・ライブラリ・`mistl verify` | `--revocations FILE`（ライブラリでは `options.revocations`）に渡す。3 つとも同じ判定になる |
+
+- `mistl key revoke` が出す文書には、その root が以前に失効させた leaf もすべて含まれ、同じ leaf の `revokedAt` は最初の時刻のまま残る。
+  そのため、配るのは最新の 1 つでよく、古い文書を渡しても失効が取り消されることはない。別の端末で作った文書は `--from` で引き継ぐ。
+- 検証では複数の文書を渡せる。同じ leaf について root の文書が複数あれば、最も早い `revokedAt` を使う。
+- 形式や署名が正しくない文書が 1 つでもあると、検証全体が `invalid-revocation` のエラー（終了コード 1）になる。
+  取得した文書をまとめて渡すホストアプリは、先に `@tik-choco/mistsign/trust` の `verifyRevocation` で確かめ、
+  正しくない文書を除いてから渡す。
+- `--at` に過去の時刻を指定すると、それ以降の署名を無効にできる（鍵が漏れた時刻が分かっている場合）。
+  それより前の署名を有効に保つには、署名に RFC 3161 の時刻証明が必要になる。
+- 失効文書はファイル署名の検証だけで使う。P2P のメッセージに添付される委任（protocol の DID 委譲チェーン v1）は
+  失効リストを持たず、期限（`exp`）で切れる。
+
+```ts
+import { verify } from '@tik-choco/mistsign'
+import { verifyRevocation } from '@tik-choco/mistsign/trust'
+
+async function verifyWithRevocations(signature: Uint8Array, file: File, rootDid: string, fetched: string[]) {
+  const revocations = []
+  for (const doc of fetched) if (await verifyRevocation(doc)) revocations.push(doc)
+  return verify({ signature, content: file, options: { expect: rootDid, revocations } })
 }
 ```
 
