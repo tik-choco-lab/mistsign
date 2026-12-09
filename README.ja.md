@@ -128,6 +128,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build
+npm run test:package  # ビルドを npm pack し、インストールした状態で型と動作を確かめる（オフライン）
 ```
 
 リポジトリに同梱した共通ベクタは tc-sign のチェックアウトなしでテストできる。

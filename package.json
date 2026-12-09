@@ -59,6 +59,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/preact/ui.css','dist/preact/ui.css')\"",
     "test": "vitest run",
+    "test:package": "node scripts/check-package.mjs",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "bench:sha256": "node test/sha256-comparison.mjs",
     "vectors:sync": "node scripts/sync-vectors.mjs",

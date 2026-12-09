@@ -132,6 +132,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build
+npm run test:package  # pack the build and use it as an installed package (offline)
 ```
 
 The checked-in common vectors are tested without a tc-sign checkout. To refresh

@@ -153,6 +153,7 @@ function releaseCommands(version, push) {
     ['npm', 'run', 'typecheck'],
     ['npm', 'test'],
     ['npm', 'run', 'build'],
+    ['npm', 'run', 'test:package'],
     ['git', 'add', '--', ...manifests],
     ['guru', 's', '-y', '--staged', `chore: release ${version}`],
     ...(push ? [['guru', 'merge', 'main']] : []),
@@ -200,9 +201,9 @@ function release(version, target, options) {
 
   const files = manifests.map(file => resolve(root, file))
   const originals = files.map(file => readFileSync(file))
-  const [update, typecheck, test, build, stage, save, merge] = commands
+  const [update, typecheck, test, build, pack, stage, save, merge] = commands
   try {
-    for (const command of [update, typecheck, test, build]) execute(command)
+    for (const command of [update, typecheck, test, build, pack]) execute(command)
     const lock = readJson('package-lock.json')
     if (readJson('package.json').version !== target || lock.version !== target || lock.packages?.['']?.version !== target) {
       throw new Error(`package.json and package-lock.json must both declare ${target}`)

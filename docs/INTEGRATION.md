@@ -95,6 +95,23 @@ async function checkMistlSignature(signature: Uint8Array, file: File, mistlRootD
   ライブラリでは `options.timestamp` と `options.tsaRoots` を渡す。
 - 失効文書（`tc-sign:revocation`）は root の鍵で署名する。MISTL は今は失効文書を作れないので、
   MISTL の root から出した委任は短い `--ttl` で範囲を限る。
+- 検証では、失効文書を `--revocations`（ライブラリでは `options.revocations`）で渡す。
+  root が失効させた leaf の署名は、失効より前の時刻を時刻証明で示せない限り無効になる（`revoked-without-timestamp`）。
+  root 以外が出した失効文書は無効にせず、`revocationNotices` に載るだけになる。
+- MISTL の root が出す失効文書は、次の形を root の鍵で署名したものになる。`signature` は `signature` を除いた正規化 JSON への
+  Ed25519 署名（base64url）で、時刻はミリ秒 3 桁の UTC で書く。`src/interop.fixture.ts` が同じ文書を作り、
+  `src/interop.test.ts` と `src/interop-cli.test.ts` がライブラリ・mistsign CLI・`mistl verify` で同じ判定になることを確かめる。
+
+```json
+{
+  "type": "tc-sign:revocation",
+  "v": 1,
+  "fromId": "did:key:z6Mk...（MISTL の root DID）",
+  "issuedAt": "2026-12-09T14:00:00.000Z",
+  "revoked": [{ "leaf": "did:key:z6Mk...（leaf）", "revokedAt": "2026-12-09T14:00:00.000Z", "reason": "key compromised" }],
+  "signature": "..."
+}
+```
 
 ## 連携の確認
 
@@ -111,3 +128,9 @@ MISTSIGN_CLI="$(command -v mistsign)" MISTL_CLI="$(command -v mistl)" npx vitest
 
 どちらか一方だけを指定してもよい。`MISTL_CLI` には `mistl verify` を含む版を指定し、
 `mistl verify` が使う mistsign が PATH にない場合は `MISTL_MISTSIGN` も指定する。
+mistl 0.4.0-beta.1 までの公開版には `mistl verify`・`mistl sign`・`mistl key link-mistsign` がなく、
+テストは最初の確認で「`verify` がない」と示して失敗する。
+
+公開する npm パッケージは `npm run build` のあと `npm run test:package` で確かめる。
+`npm pack` した内容を一時的なプロジェクトに入れ、すべての `exports` の型と読み込み、署名と検証を、
+インストールした利用者と同じ形で確かめる（ネットワークは使わない）。CI とリリースの前にも実行する。

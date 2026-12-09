@@ -125,6 +125,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build
+npm run test:package  # 打包构建产物，按安装后的状态检查类型和运行（离线）
 ```
 
 仓库内置的共享测试向量无需检出 tc-sign 即可测试。要从相邻的

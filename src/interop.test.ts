@@ -4,9 +4,11 @@
 // Test data only: see test/interop/README.md.
 import { describe, expect, it } from 'vitest'
 import { signFile, verify } from './index.js'
-import { verifyDelegation } from './trust/index.js'
+import { prettyJson } from './json.js'
+import { verifyDelegation, verifyRevocation } from './trust/index.js'
 import type { DelegationV1 } from './trust/index.js'
 import { createTestSignerFromLabel } from './testing/index.js'
+import { REVOKED_AT, testRevocation } from './interop.fixture.js'
 import data from '../test/interop/interop.json' with { type: 'json' }
 
 const keys = data.keys
@@ -18,9 +20,9 @@ const NOW = new Date('2026-12-10T00:00:00Z')
 const utf8 = (value: string) => new TextEncoder().encode(value)
 const content = () => utf8(data.content.text)
 const signatures = Object.entries(data.signatures)
-const check = (signature: string, body: Uint8Array, expectDid?: string, now = NOW) => verify({
+const check = (signature: string, body: Uint8Array, expectDid?: string, now = NOW, revocations?: string[]) => verify({
   signature, content: body, contentName: data.content.name,
-  options: expectDid === undefined ? { now } : { expect: expectDid, now },
+  options: { now, ...expectDid === undefined ? {} : { expect: expectDid }, ...revocations ? { revocations } : {} },
 })
 
 describe('interop with MISTL and the mistsign CLI', () => {
@@ -65,5 +67,35 @@ describe('interop with MISTL and the mistsign CLI', () => {
       delegation: data.delegations.library.document as DelegationV1,
     })
     expect(new TextDecoder().decode(signature)).toBe(data.signatures.libraryDelegated.tcsig)
+  })
+
+  describe('revocation by the MISTL root', () => {
+    it('rejects the revoked leaf without a verified timestamp and keeps other leaves', async () => {
+      const doc = (await testRevocation(keys.mistlRoot.seedLabel, keys.cliLeaf.did)).text
+      expect(await verifyRevocation(doc)).toBe(true)
+      const revoked = await check(data.signatures.cliDelegated.tcsig, content(), ROOT, NOW, [doc])
+      expect(revoked.status).toBe('invalid')
+      if (revoked.status !== 'invalid') return
+      expect(revoked.result.errors).toEqual(['revoked-without-timestamp'])
+      expect(revoked.result.revocation).toMatchObject({ issuer: ROOT, revokedAt: REVOKED_AT, beforeRevocation: false })
+      expect((await check(data.signatures.libraryDelegated.tcsig, content(), ROOT, NOW, [doc])).status).toBe('verified')
+    })
+
+    it('treats a revocation from another issuer as a notice only', async () => {
+      const doc = (await testRevocation('mistsign interop unrelated issuer', keys.cliLeaf.did)).text
+      const outcome = await check(data.signatures.cliDelegated.tcsig, content(), ROOT, NOW, [doc])
+      expect(outcome.status).toBe('verified')
+      if (outcome.status === 'error') return
+      expect(outcome.result.revocation).toBeUndefined()
+      expect(outcome.result.revocationNotices).toHaveLength(1)
+    })
+
+    it('rejects a tampered revocation document', async () => {
+      const { wire } = await testRevocation(keys.mistlRoot.seedLabel, keys.cliLeaf.did)
+      const tampered = { ...wire, revoked: [{ leaf: keys.libraryLeaf.did, revokedAt: REVOKED_AT }] }
+      expect(await verifyRevocation(prettyJson(tampered))).toBe(false)
+      const outcome = await check(data.signatures.libraryDelegated.tcsig, content(), ROOT, NOW, [prettyJson(tampered)])
+      expect(outcome).toMatchObject({ status: 'error', diagnostic: 'invalid-revocation' })
+    })
   })
 })

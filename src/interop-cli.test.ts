@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { signFile } from './index.js'
 import { createTestSignerFromLabel } from './testing/index.js'
+import { testRevocation } from './interop.fixture.js'
 import data from '../test/interop/interop.json' with { type: 'json' }
 
 const ROOT = data.keys.mistlRoot.did
@@ -25,16 +26,32 @@ const file = (name: string, body: string) => { const path = join(dir, name); wri
 const original = file(data.content.name, data.content.text)
 const altered = file('altered.txt', 'hello interoP\n')
 
-const run = (cli: string, sig: string, target: string, expectDid: string) =>
-  spawnSync(cli, ['verify', '--sig', sig, '--expect', expectDid, target], { encoding: 'utf8' }).status
+const run = (cli: string, sig: string, target: string, expectDid: string, ...extra: string[]) =>
+  spawnSync(cli, ['verify', '--sig', sig, '--expect', expectDid, ...extra, target], { encoding: 'utf8' }).status
 
 if (clis.length === 0) it.skip('set MISTSIGN_CLI or MISTL_CLI to run the CLI round trip', () => {})
 
 describe.each(clis)('%s CLI verify', (name, cli) => {
+  // mistl 0.4.0-beta.1 and older have no `verify`; report that instead of exit-code mismatches.
+  it('provides the verify command', () => {
+    const help = spawnSync(cli, ['verify', '--help'], { encoding: 'utf8' })
+    expect(help.status, `${cli} has no \`verify\` command. ` + (name === 'mistl'
+      ? 'Use a mistl build with `mistl verify` and `mistl key link-mistsign`, and set MISTL_MISTSIGN if mistsign is not on PATH.'
+      : 'Point MISTSIGN_CLI at the mistsign CLI from tik-choco/tc-sign.')).toBe(0)
+  })
+
   it.each(Object.entries(data.signatures))('accepts %s as the MISTL root and rejects altered content', (id, sig) => {
     const path = file(`${name}-${id}.tcsig`, sig.tcsig)
     expect(run(cli, path, original, ROOT)).toBe(0)
     expect(run(cli, path, altered, ROOT)).toBe(2)
+  })
+
+  it('rejects a leaf revoked by the MISTL root and ignores other issuers', async () => {
+    const sig = file(`${name}-revoked.tcsig`, data.signatures.cliDelegated.tcsig)
+    const byRoot = file(`${name}-root-revocation.json`, (await testRevocation(data.keys.mistlRoot.seedLabel, data.keys.cliLeaf.did)).text)
+    const byOther = file(`${name}-other-revocation.json`, (await testRevocation('mistsign interop unrelated issuer', data.keys.cliLeaf.did)).text)
+    expect(run(cli, sig, original, ROOT, '--revocations', byRoot)).toBe(2)
+    expect(run(cli, sig, original, ROOT, '--revocations', byOther)).toBe(0)
   })
 
   it('accepts a signature made now by this library', async () => {
