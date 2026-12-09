@@ -11,3 +11,11 @@ are not secrets. Never use these keys for anything else.
 
 The delegations are valid until 2027-02-07. `src/interop.test.ts` pins `now`, so
 the tests keep passing after that.
+
+`mistlRevoke` holds real output of `mistl key revoke` (MISTL develop with the
+in-progress command, run in an isolated `--state-dir`): two cumulative
+`tc-sign:revocation` documents signed by that instance's root, and a signature
+by the mistsign CLI leaf it revoked (`mistl key link-mistsign` + `mistsign sign`).
+The same files are in tik-choco/tc-sign `testdata/mistl-interop`. That root key
+was made by a throwaway instance, never exported, and not kept; no seed label
+exists for it, so only verification is tested.

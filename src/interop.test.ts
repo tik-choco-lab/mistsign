@@ -129,3 +129,58 @@ describe('interop with MISTL and the mistsign CLI', () => {
     })
   })
 })
+
+// Artifacts from a real `mistl key revoke`: the daemon signs with the root key,
+// which never leaves MISTL. See interop.json `mistlRevoke`.
+describe('revocation issued by mistl key revoke', () => {
+  const real = data.mistlRevoke
+  const docs = real.revocations
+  const body = () => utf8(real.content.text)
+  const run = (revocations?: string[], target = body()) => verify({
+    signature: real.tcsig, content: target, contentName: real.content.name,
+    options: { now: NOW, expect: real.root, ...revocations ? { revocations } : {} },
+  })
+
+  it('passes verifyRevocation and carries earlier entries into the newer document', async () => {
+    for (const doc of Object.values(docs)) expect(await verifyRevocation(doc.text)).toBe(true)
+    const first = JSON.parse(docs.first.text) as { fromId: string; revoked: unknown[] }
+    const cumulative = JSON.parse(docs.cumulative.text) as { fromId: string; revoked: unknown[] }
+    expect(first.fromId).toBe(real.root)
+    expect(cumulative.fromId).toBe(real.root)
+    expect(cumulative.revoked).toContainEqual(first.revoked[0])
+    expect(cumulative.revoked).toHaveLength(2)
+  })
+
+  it('verifies the delegated signature before the revocation is applied', async () => {
+    const outcome = await run()
+    expect(outcome.status).toBe('verified')
+    if (outcome.status === 'error') return
+    expect(outcome.result.signer).toMatchObject({ id: real.root, leaf: real.leaf, delegated: true })
+    expect((await run(undefined, utf8('report bodY\n'))).status).toBe('invalid')
+  })
+
+  it.each(Object.keys(docs))('rejects the revoked leaf with the %s document', async (name) => {
+    const outcome = await run([docs[name as keyof typeof docs].text])
+    expect(outcome.status).toBe('invalid')
+    if (outcome.status !== 'invalid') return
+    expect(outcome.result.errors).toEqual(['revoked-without-timestamp'])
+    expect(outcome.result.revocation).toMatchObject({
+      issuer: real.root, revokedAt: '2026-01-01T00:00:00.000Z', beforeRevocation: false,
+    })
+  })
+
+  it('does not let the MISTL test root revoke this root\'s leaf', async () => {
+    const other = (await testRevocation(keys.mistlRoot.seedLabel, real.leaf)).text
+    const outcome = await run([other])
+    expect(outcome.status).toBe('verified')
+    if (outcome.status === 'error') return
+    expect(outcome.result.revocationNotices).toHaveLength(1)
+  })
+
+  it('rejects a mistl revocation document whose entries were edited', async () => {
+    const edited = JSON.parse(docs.cumulative.text) as { revoked: unknown[] }
+    edited.revoked = edited.revoked.slice(1)
+    expect(await verifyRevocation(JSON.stringify(edited))).toBe(false)
+    expect(await run([JSON.stringify(edited)])).toMatchObject({ status: 'error', diagnostic: 'invalid-revocation' })
+  })
+})

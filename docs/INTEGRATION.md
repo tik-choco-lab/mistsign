@@ -157,6 +157,13 @@ async function verifyWithRevocations(signature: Uint8Array, file: File, rootDid:
 mistsign CLI、このライブラリで実際に作った署名と委任を置いている。鍵はすべて、公開したラベルの SHA-256 を種にしたテスト専用の鍵である。
 `src/interop.test.ts` は、どの署名も MISTL の root DID の署名として検証でき、改変した内容と別の DID では無効になることを確かめる。
 
+`mistlRevoke` には、`mistl key revoke`（作業中の MISTL develop を `--state-dir` で隔離して実行）が実際に発行した失効文書 2 通と、
+`mistl key link-mistsign` で紐づけた mistsign CLI の鍵の署名を置いている（[tik-choco/tc-sign](https://github.com/tik-choco/tc-sign) の
+`testdata/mistl-interop` と同じデータ。ルート鍵は使い捨てのインスタンスが作り、外に出さず、保存していない）。
+テストは、失効文書がどちらも `verifyRevocation` に通り、2 通目が 1 通目の項目を引き継いでいること、
+失効前は root の署名として有効で、どちらの文書を渡しても `revoked-without-timestamp` で無効になること、
+別の root の失効文書は通知だけになり、項目を書き換えた文書は `invalid-revocation` になることを確かめる。
+
 インストール済みの CLI でも確かめる場合は、実行ファイルを指定してテストを実行する。
 CLI は検証（`verify`）だけを実行し、鍵ストアやデーモンには触れない。
 
@@ -166,6 +173,7 @@ MISTSIGN_CLI="$(command -v mistsign)" MISTL_CLI="$(command -v mistl)" npx vitest
 
 どちらか一方だけを指定してもよい。`MISTL_CLI` には `mistl verify` を含む版を指定し、
 `mistl verify` が使う mistsign が PATH にない場合は `MISTL_MISTSIGN` も指定する。
+CLI のテストも、`mistlRevoke` の署名が失効文書なしで有効（終了コード 0）、失効文書ありで無効（終了コード 2）になることを確かめる。
 mistl 0.4.0-beta.1 までの公開版には `mistl verify`・`mistl sign`・`mistl key link-mistsign` がなく、
 テストは最初の確認で「`verify` がない」と示して失敗する。
 

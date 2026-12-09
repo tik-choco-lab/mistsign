@@ -54,6 +54,15 @@ describe.each(clis)('%s CLI verify', (name, cli) => {
     expect(run(cli, sig, original, ROOT, '--revocations', byOther)).toBe(0)
   })
 
+  it('rejects the leaf revoked by a real `mistl key revoke` document', () => {
+    const real = data.mistlRevoke
+    const target = file(`${name}-${real.content.name}`, real.content.text)
+    const sig = file(`${name}-${real.content.name}.tcsig`, real.tcsig)
+    const revocations = file(`${name}-mistl-revocations.json`, real.revocations.cumulative.text)
+    expect(run(cli, sig, target, real.root)).toBe(0)
+    expect(run(cli, sig, target, real.root, '--revocations', revocations)).toBe(2)
+  })
+
   it('accepts a signature made now by this library', async () => {
     const signer = await createTestSignerFromLabel('mistsign interop cli')
     const path = join(dir, `fresh-${name}.tcsig`)
