@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "category": "interop",
+  "notice": "TEST DATA ONLY. Every key below is a throwaway test key whose Ed25519 seed is SHA-256 of the public label shown, so anyone can recreate it. Signatures and delegations are public data by design; nothing here is a secret or grants access.",
+  "generated": "2026-12-09 with mistl (develop, isolated --state-dir), the mistsign CLI (tik-choco/tc-sign develop) and this library",
+  "keys": {
+    "mistlRoot": {
+      "seedLabel": "mistsign interop mistl root",
+      "did": "did:key:z6MkqVQ9zxeqepugpCXGj8EffTp4LwNF2oYj6WyK9ymB4vaM",
+      "role": "MISTL root identity (mistl key import)"
+    },
+    "cliLeaf": {
+      "seedLabel": "mistsign interop cli leaf",
+      "did": "did:key:z6MkvAjWX3KtdJg4mgtyt4L4dQWjHBiVsWHvpJBGEHuerqMH",
+      "role": "mistsign CLI key (mistsign key import)"
+    },
+    "libraryLeaf": {
+      "seedLabel": "mistsign interop leaf",
+      "did": "did:key:z6MkkKAk1cTUHUhnKksgmRingnFXmeiCfbKccDMYTitbrNms",
+      "role": "library signer (createTestSignerFromLabel)"
+    }
+  },
+  "content": {
+    "name": "report.txt",
+    "text": "hello interop\n"
+  },
+  "delegations": {
+    "library": {
+      "producedBy": "mistl key delegate --leaf <libraryLeaf>",
+      "document": {
+        "exp": "2027-02-07T13:34:49.946Z",
+        "iat": "2026-12-09T13:34:49.946Z",
+        "leaf": "did:key:z6MkkKAk1cTUHUhnKksgmRingnFXmeiCfbKccDMYTitbrNms",
+        "root": "did:key:z6MkqVQ9zxeqepugpCXGj8EffTp4LwNF2oYj6WyK9ymB4vaM",
+        "sig": "ti5Eq-JdzZCJCgHK6C3Grqy_YNpb_AFBAhDyKRogGEVVlMmzx1XLVt3VD8l3E_ZCIdkRdw5JWJAxIUcosGt9BA",
+        "v": 1
+      }
+    }
+  },
+  "signatures": {
+    "cliDelegated": {
+      "producedBy": "mistl key link-mistsign, then mistl sign (runs mistsign sign) with the cliLeaf key",
+      "leaf": "cliLeaf",
+      "tcsig": "{\n  \"comment\": \"mistsign interop test fixture\",\n  \"delegation\": {\n    \"exp\": \"2027-02-07T13:34:34.369Z\",\n    \"iat\": \"2026-12-09T13:34:34.369Z\",\n    \"leaf\": \"did:key:z6MkvAjWX3KtdJg4mgtyt4L4dQWjHBiVsWHvpJBGEHuerqMH\",\n    \"root\": \"did:key:z6MkqVQ9zxeqepugpCXGj8EffTp4LwNF2oYj6WyK9ymB4vaM\",\n    \"sig\": \"yIOSA48JDT7nb_L-4lIgf4xZbwjjf2NY0L-1Htz06snUSGOtKxhPJyOrDDHoMSH_71HgJjcMbo33NZJpqH_kAw\",\n    \"v\": 1\n  },\n  \"file\": {\n    \"name\": \"report.txt\",\n    \"sha256\": \"52317437fa926e1c419a252e3c9976afe403049cc819b2015492472c77a13746\",\n    \"size\": 14\n  },\n  \"fromId\": \"did:key:z6MkvAjWX3KtdJg4mgtyt4L4dQWjHBiVsWHvpJBGEHuerqMH\",\n  \"signature\": \"Zi2xsSgm1EvcgjrPdbbxqzTe10LEPXi7JnfkjTS7vq8TFKdpF9W5CThQaZ1O082SI_YBLBalvKm5WuitB7qRCw\",\n  \"signedAt\": \"2026-12-09T13:34:34.838Z\",\n  \"type\": \"tc-sign:signature\",\n  \"v\": 1\n}\n"
+    },
+    "libraryDelegated": {
+      "producedBy": "signFile(content, libraryLeaf, { delegation: delegations.library.document })",
+      "leaf": "libraryLeaf",
+      "tcsig": "{\n  \"comment\": \"mistsign interop test fixture\",\n  \"delegation\": {\n    \"exp\": \"2027-02-07T13:34:49.946Z\",\n    \"iat\": \"2026-12-09T13:34:49.946Z\",\n    \"leaf\": \"did:key:z6MkkKAk1cTUHUhnKksgmRingnFXmeiCfbKccDMYTitbrNms\",\n    \"root\": \"did:key:z6MkqVQ9zxeqepugpCXGj8EffTp4LwNF2oYj6WyK9ymB4vaM\",\n    \"sig\": \"ti5Eq-JdzZCJCgHK6C3Grqy_YNpb_AFBAhDyKRogGEVVlMmzx1XLVt3VD8l3E_ZCIdkRdw5JWJAxIUcosGt9BA\",\n    \"v\": 1\n  },\n  \"file\": {\n    \"name\": \"report.txt\",\n    \"sha256\": \"52317437fa926e1c419a252e3c9976afe403049cc819b2015492472c77a13746\",\n    \"size\": 14\n  },\n  \"fromId\": \"did:key:z6MkkKAk1cTUHUhnKksgmRingnFXmeiCfbKccDMYTitbrNms\",\n  \"signature\": \"veZtd5Kwml8Azp4hQOk8JXu3bP5h_1eTBYJS5CsGf4Bl13X3Y7hdy0E-5HYhChUhk2k6ZXR_TEAStAgEhWjtDg\",\n  \"signedAt\": \"2026-12-09T13:34:50.029Z\",\n  \"type\": \"tc-sign:signature\",\n  \"v\": 1\n}\n"
+    }
+  }
+}

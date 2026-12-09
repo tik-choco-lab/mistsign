@@ -1,2 +1,5 @@
 # Preserve the exact upstream bytes and hashes recorded in SOURCE.json.
 test/vectors/*.json -text
+
+# Interop fixtures produced by mistl and the mistsign CLI; keep their exact bytes.
+test/interop/* -text

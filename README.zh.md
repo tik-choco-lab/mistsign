@@ -15,7 +15,7 @@
 
 ---
 
-mistsign 是基于 Go CLI [tc-sign](https://github.com/tik-choco/tc-sign) 的浏览器端
+mistsign 是与 Go 版 [mistsign CLI](https://github.com/tik-choco/tc-sign)（原名 tc-sign）共享签名格式的浏览器端
 TypeScript 库，为 Web 应用提供文件和数据的电子签名、签名验证、信任评估以及多方合议。
 
 本库接受与 [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 兼容的
@@ -39,6 +39,24 @@ TypeScript 库，为 Web 应用提供文件和数据的电子签名、签名验�
 ```sh
 npm install @tik-choco/mistsign
 ```
+
+## CLI 与 MISTL
+
+同样的 `.tcsig` 签名也可以用 `mistsign` CLI 创建和验证。身份由
+[MISTL](https://github.com/tik-choco/mistl) 提供：MISTL 的根 DID 委托给 mistsign 密钥后，
+其签名即视为该 MISTL 身份的签名。
+
+```sh
+go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
+mistsign key generate
+mistl key delegate --leaf "$(mistsign key did)" > link.json
+mistsign key link link.json
+mistsign report.pdf                                      # → report.pdf.tcsig
+mistsign verify --expect <mistl key did 显示的 DID> report.pdf
+```
+
+职责划分、Web 应用中的流程以及为兼容而保持不变的内容，见
+[docs/INTEGRATION.md](docs/INTEGRATION.md)（日文）。
 
 ## 用法
 

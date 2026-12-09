@@ -1,0 +1,47 @@
+/// <reference types="node" />
+// Optional round trip with installed CLIs. Skipped unless MISTSIGN_CLI and/or
+// MISTL_CLI point to a mistsign or mistl executable, for example:
+//   MISTSIGN_CLI=$(command -v mistsign) MISTL_CLI=$(command -v mistl) npx vitest run src/interop-cli.test.ts
+// Only offline `verify` commands are run; no key store or daemon is touched.
+// `mistl verify` runs mistsign, so it needs mistsign on PATH or MISTL_MISTSIGN.
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { signFile } from './index.js'
+import { createTestSignerFromLabel } from './testing/index.js'
+import data from '../test/interop/interop.json' with { type: 'json' }
+
+const ROOT = data.keys.mistlRoot.did
+const clis = [
+  ['mistsign', process.env.MISTSIGN_CLI],
+  ['mistl', process.env.MISTL_CLI],
+].filter((entry): entry is [string, string] => !!entry[1])
+
+const dir = mkdtempSync(join(tmpdir(), 'mistsign-interop-'))
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+const file = (name: string, body: string) => { const path = join(dir, name); writeFileSync(path, body); return path }
+const original = file(data.content.name, data.content.text)
+const altered = file('altered.txt', 'hello interoP\n')
+
+const run = (cli: string, sig: string, target: string, expectDid: string) =>
+  spawnSync(cli, ['verify', '--sig', sig, '--expect', expectDid, target], { encoding: 'utf8' }).status
+
+if (clis.length === 0) it.skip('set MISTSIGN_CLI or MISTL_CLI to run the CLI round trip', () => {})
+
+describe.each(clis)('%s CLI verify', (name, cli) => {
+  it.each(Object.entries(data.signatures))('accepts %s as the MISTL root and rejects altered content', (id, sig) => {
+    const path = file(`${name}-${id}.tcsig`, sig.tcsig)
+    expect(run(cli, path, original, ROOT)).toBe(0)
+    expect(run(cli, path, altered, ROOT)).toBe(2)
+  })
+
+  it('accepts a signature made now by this library', async () => {
+    const signer = await createTestSignerFromLabel('mistsign interop cli')
+    const path = join(dir, `fresh-${name}.tcsig`)
+    writeFileSync(path, await signFile(new TextEncoder().encode(data.content.text), signer, { name: data.content.name }))
+    expect(run(cli, path, original, signer.did)).toBe(0)
+    expect(run(cli, path, original, ROOT)).toBe(2)
+  })
+})

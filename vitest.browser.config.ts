@@ -4,7 +4,7 @@ import { playwright } from '@vitest/browser-playwright'
 export default defineConfig({
   test: {
     // Shared, browser-safe core suites. Node-only suites keep running via npm test.
-    include: ['src/{index,phase1,vectors,sha256}.test.ts', 'src/agreement/{agreement,vectors}.test.ts',
+    include: ['src/{index,phase1,vectors,sha256,interop}.test.ts', 'src/agreement/{agreement,vectors}.test.ts',
       'src/timestamp/{chain,crypto}.test.ts'],
     browser: {
       enabled: true,

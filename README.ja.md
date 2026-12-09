@@ -15,7 +15,7 @@
 
 ---
 
-mistsign は Go 製 CLI [tc-sign](https://github.com/tik-choco/tc-sign) を基にした、
+mistsign は、Go 製の [mistsign CLI](https://github.com/tik-choco/tc-sign)（旧名 tc-sign）と署名形式を共有する、
 ブラウザ向けの TypeScript ライブラリ。ファイル・データへの電子署名、署名の検証、
 信頼の判定、複数人の合意を Web アプリに組み込める。
 
@@ -40,6 +40,24 @@ Ed25519 の `did:key` と tc-sign 互換の正規化 JSON に対応している�
 ```sh
 npm install @tik-choco/mistsign
 ```
+
+## CLI と MISTL
+
+同じ `.tcsig` 署名は `mistsign` CLI でも作成・検証できる。本人の DID は
+[MISTL](https://github.com/tik-choco/mistl) が担い、MISTL の root DID から mistsign の鍵へ委任すると、
+その署名は MISTL の本人の署名として扱われる。
+
+```sh
+go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
+mistsign key generate
+mistl key delegate --leaf "$(mistsign key did)" > link.json
+mistsign key link link.json
+mistsign report.pdf                                      # → report.pdf.tcsig
+mistsign verify --expect <mistl key did の DID> report.pdf
+```
+
+役割の分担、Web アプリでの手順、互換のために変えないものは
+[docs/INTEGRATION.md](docs/INTEGRATION.md) にまとめた。
 
 ## 使い方
 
