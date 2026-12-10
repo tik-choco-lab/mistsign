@@ -35,11 +35,13 @@ Ed25519 の `did:key` と tc-sign 互換の正規化 JSON に対応している�
 
 ## 導入
 
-`@tik-choco/mistsign` 0.1.0 は npm で公開済み。
+現在の版は上の npm バッジと [npm](https://www.npmjs.com/package/@tik-choco/mistsign) で確かめられる。
 
 ```sh
 npm install @tik-choco/mistsign
 ```
+
+AI コーディングエージェントには [llms.txt](llms.txt) を読ませるか、[エージェントスキル](skills/README.md) を導入する。どちらも npm パッケージに含まれる。
 
 ## CLI と MISTL
 

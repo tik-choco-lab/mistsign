@@ -1,0 +1,39 @@
+# mistsign
+
+> mistsign is a TypeScript library (`@tik-choco/mistsign`, npm) for detached electronic signatures, trust evaluation, RFC 3161 timestamp verification, and multi-party agreements in browsers and Node.js 22+. It shares the `.tcsig` v1 signature format and the `mistsign:agreement` v1 format with the Go `mistsign` CLI, so signatures made by either verify with the other.
+
+Use the library inside a web app or Node.js program. Use the `mistsign` CLI from a shell, CI job or agent. Neither needs a UI. The library holds no private keys: the host app passes a `DidSigner` (`{ did, sign(bytes) }`, Ed25519 `did:key`), for example from mistseed. Identity (a root DID that delegates to signing keys) comes from MISTL or mistseed.
+
+## Install
+
+- Library: `npm install @tik-choco/mistsign`. Requires Web Crypto Ed25519 (current browsers, Node.js 22+). `@tik-choco/mistseed` is an optional peer for signer types; `preact` is optional.
+- CLI (Go 1.26+): `go install github.com/tik-choco/tc-sign/cmd/mistsign@latest`, then `mistsign --help`. The repository is still named tc-sign.
+
+## Main API
+
+- `signFile(input, signer, { name, delegation?, comment? })` from `@tik-choco/mistsign` returns `.tcsig` bytes. `input` is a File, Blob, Uint8Array or ReadableStream; pass `name` unless it is a File.
+- `verify({ signature, content, contentName?, options: { expect, signers?, revocations?, timestamp?, tsaRoots?, requireTimestamp? } })` returns `{ status, exitCode, result | diagnostic }`. `status` is `verified`, `signer-unconfirmed` (valid, but no `expect` or `signers` confirmed who signed), `invalid` or `error`; `exitCode` is 0 for the first two, 2 for `invalid` and 1 for `error`, as in the CLI. Treat only `verified` as success.
+- `@tik-choco/mistsign/trust`: `parseDelegation`, `verifyDelegation`, `parseRevocation`, `verifyRevocation`, `evaluateRevocations`, `parseAllowedSigners`, `matchAllowedSigner`.
+- `@tik-choco/mistsign/agreement`: `createProposal`, `signDecision(proposal, 'accept' | 'reject' | 'withdraw', signer)`, `createBundle`, `mergeBundles`, `verifyAgreement` (status `formed`, `pending`, `rejected`, `expired`, `invalid` or `error`), `verifyDecision`, `agreementId`.
+- `@tik-choco/mistsign/timestamp`: `verifyTimestamp` for RFC 3161 tokens.
+- `@tik-choco/mistsign/testing`: `createTestSignerFromLabel(label)` gives a deterministic in-memory signer for tests only.
+- `./transport`, `./elements`, `./preact` and `./ui.css` are planned and currently empty. Do not build on them.
+
+## CLI
+
+- `mistsign key generate`, `mistsign key did`, `mistsign report.pdf` (writes `report.pdf.tcsig`), `mistsign verify --expect <did> --json report.pdf`.
+- Agreements: `mistsign request --to <did> file`, `mistsign accept|reject|withdraw file.msagreement`, `mistsign bundle ...`, `mistsign verify --json file.msbundle`.
+- Exit code 0 means the signature is valid or the agreement is formed, 2 means it is not, and 1 means the check could not run. Pass `--expect` or `--signers`, otherwise exit code 0 does not confirm the signer; `--json` reports this as `identity.checked`. Verification never uses the network; only `sign --timestamp` and `timestamp` contact a TSA.
+
+## Verify your integration
+
+Sign bytes with `createTestSignerFromLabel`, then call `verify` with `options.expect` set to `signer.did`. The status must be `verified`. Without `expect` it is `signer-unconfirmed`, and changing one byte of the content gives `invalid`.
+
+## Documentation
+
+- [README](https://github.com/tik-choco-lab/mistsign#readme): install, usage, API entry points, supported environments.
+- [Agent skill](https://github.com/tik-choco-lab/mistsign/blob/main/skills/mistsign/SKILL.md): step-by-step instructions for adding signing and verification and checking the result.
+- [MISTL and CLI integration](https://github.com/tik-choco-lab/mistsign/blob/main/docs/INTEGRATION.md) (Japanese): roles, signing as a MISTL identity, revocation, what stays unchanged for compatibility.
+- [Agreement specification](https://github.com/tik-choco-lab/mistsign/blob/main/docs/AGREEMENT.md) (Japanese): `mistsign:agreement` v1 proposals, decisions, bundles and formation rules.
+- [mistsign CLI](https://github.com/tik-choco/tc-sign#readme): commands, key storage, timestamps, allowed signers.
+- [npm package](https://www.npmjs.com/package/@tik-choco/mistsign) and [releases](https://github.com/tik-choco-lab/mistsign/releases): published versions.

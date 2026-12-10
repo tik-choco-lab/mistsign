@@ -1,9 +1,24 @@
 {
   "name": "@tik-choco/mistsign",
   "version": "0.1.1",
-  "description": "Browser-oriented electronic signatures, trust evaluation, and multi-party agreements with injectable mistlib transport.",
+  "description": "Electronic signatures, trust evaluation, RFC 3161 timestamps, and multi-party agreements for browsers and Node.js, compatible with the mistsign CLI.",
+  "keywords": [
+    "signature",
+    "electronic-signature",
+    "did",
+    "did:key",
+    "ed25519",
+    "verification",
+    "rfc3161",
+    "timestamp",
+    "agreement",
+    "multisig",
+    "tc-sign",
+    "mistsign"
+  ],
   "type": "module",
   "license": "MPL-2.0",
+  "homepage": "https://github.com/tik-choco-lab/mistsign#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tik-choco-lab/mistsign.git"
@@ -47,6 +62,9 @@
   },
   "files": [
     "dist",
+    "llms.txt",
+    "skills",
+    "docs",
     "README.md",
     "README.ja.md",
     "README.zh.md",

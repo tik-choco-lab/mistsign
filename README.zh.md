@@ -34,11 +34,13 @@ TypeScript 库，为 Web 应用提供文件和数据的电子签名、签名验�
 
 ## 安装
 
-`@tik-choco/mistsign` 0.1.0 已在 npm 上发布。
+当前版本见上方的 npm 徽章或 [npm](https://www.npmjs.com/package/@tik-choco/mistsign)。
 
 ```sh
 npm install @tik-choco/mistsign
 ```
+
+使用 AI 编程代理？让它读取 [llms.txt](llms.txt)，或安装[代理技能](skills/README.md)。两者也随 npm 包一起发布。
 
 ## CLI 与 MISTL
 

@@ -36,11 +36,13 @@ tc-sign-compatible canonical JSON.
 
 ## Install
 
-`@tik-choco/mistsign` 0.1.0 is available on npm.
+The current version is shown on the npm badge above and on [npm](https://www.npmjs.com/package/@tik-choco/mistsign).
 
 ```sh
 npm install @tik-choco/mistsign
 ```
+
+Using an AI coding agent? Point it at [llms.txt](llms.txt), or install the [agent skill](skills/README.md). Both also ship in the npm package.
 
 ## CLI and MISTL
 
