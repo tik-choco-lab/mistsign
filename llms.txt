@@ -6,7 +6,7 @@ Use the library inside a web app or Node.js program. Use the `mistsign` CLI from
 
 ## Install
 
-- Library: `npm install @tik-choco/mistsign`. Requires Web Crypto Ed25519 (current browsers, Node.js 22+). `@tik-choco/mistseed` is an optional peer for signer types; `preact` is optional.
+- Library: `npm install @tik-choco/mistsign`. Requires Web Crypto Ed25519 (current browsers, Node.js 22+). `@tik-choco/mistseed` and `preact` are optional peers: mistsign defines `DidSigner` and `DelegationV1` itself, structurally identical to mistseed's, so it works without mistseed.
 - CLI (Go 1.26+): `go install github.com/tik-choco/tc-sign/cmd/mistsign@latest`, then `mistsign --help`. The repository is still named tc-sign.
 
 ## Main API

@@ -18,8 +18,8 @@
 mistsign 是与 Go 版 [mistsign CLI](https://github.com/tik-choco/tc-sign)（原名 tc-sign）共享签名格式的浏览器端
 TypeScript 库，为 Web 应用提供文件和数据的电子签名、签名验证、信任评估以及多方合议。
 
-本库接受与 [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 兼容的
-`DidSigner` 和 `DelegationV1` 类型，支持 Ed25519 `did:key` 和与 tc-sign 兼容的规范化 JSON。
+本库自行定义了与 [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 结构相同的
+`DidSigner` 和 `DelegationV1` 类型（mistseed 本身为可选依赖），支持 Ed25519 `did:key` 和与 tc-sign 兼容的规范化 JSON。
 
 ## 特性
 

@@ -2,9 +2,17 @@ import { base64url, decodeEd25519Signature, utf8 } from './bytes.js'
 import { ed25519PublicKeyFromDidKey } from './didKey.js'
 import { MistsignError } from './errors.js'
 import { canonicalJson } from './json.js'
-import type { DidSigner } from '@tik-choco/mistseed/identity/core'
 
-export type { DidSigner } from '@tik-choco/mistseed/identity/core'
+/**
+ * External Ed25519 signer supplied by the host. Structurally identical to
+ * `DidSigner` in `@tik-choco/mistseed/identity/core`; mistsign defines it here so
+ * it works without mistseed installed (src/mistseed-compat.test.ts keeps them in sync).
+ */
+export interface DidSigner {
+  did: string
+  /** Returns the raw 64-byte Ed25519 signature over `payload`. */
+  sign(payload: Uint8Array): Promise<Uint8Array>
+}
 
 export function signingPayload(wire: object): Uint8Array {
   const { signature: _signature, ...unsigned } = wire as Record<string, unknown>

@@ -19,8 +19,8 @@ so pick by where the code runs, not by features.
 
 The library never stores private keys. The host passes a `DidSigner`:
 `{ did: 'did:key:z6Mk...', sign(bytes): Promise<Uint8Array> }` with Ed25519. mistseed's signer
-fits directly. For tests use `createTestSignerFromLabel` from `@tik-choco/mistsign/testing`; never
-ship it.
+fits directly (mistseed is optional; mistsign defines the type itself). For tests use
+`createTestSignerFromLabel` from `@tik-choco/mistsign/testing`; never ship it.
 
 Check the published version with `npm view @tik-choco/mistsign version`. Use only the entry points
 the [README](../../README.md#api) lists as implemented. `./transport`, `./elements`, `./preact` and

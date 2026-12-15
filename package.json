@@ -86,6 +86,7 @@
   },
   "devDependencies": {
     "@noble/hashes": "^2.4.0",
+    "@tik-choco/mistseed": "^0.3.1",
     "@vitest/browser-playwright": "^4.1.12",
     "happy-dom": "^21.0.4",
     "hash-wasm": "^4.13.0",
@@ -100,6 +101,9 @@
     "preact": "^10.0.0"
   },
   "peerDependenciesMeta": {
+    "@tik-choco/mistseed": {
+      "optional": true
+    },
     "preact": {
       "optional": true
     }

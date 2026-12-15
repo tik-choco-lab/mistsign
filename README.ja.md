@@ -19,7 +19,8 @@ mistsign は、Go 製の [mistsign CLI](https://github.com/tik-choco/tc-sign)（
 ブラウザ向けの TypeScript ライブラリ。ファイル・データへの電子署名、署名の検証、
 信頼の判定、複数人の合意を Web アプリに組み込める。
 
-[mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) 互換の `DidSigner`・`DelegationV1` 型を受け付け、
+[mistseed](https://www.npmjs.com/package/@tik-choco/mistseed) と構造が同一の `DidSigner`・`DelegationV1` 型を
+自前で定義しており（mistseed の導入は任意）、
 Ed25519 の `did:key` と tc-sign 互換の正規化 JSON に対応している。
 
 ## 特徴

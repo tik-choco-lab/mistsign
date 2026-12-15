@@ -19,9 +19,9 @@ mistsign is a browser-oriented TypeScript library that shares its signature form
 [mistsign CLI](https://github.com/tik-choco/tc-sign) (Go, formerly tc-sign). It brings electronic signatures for
 files and data, signature verification, trust evaluation, and multi-party agreements to web apps.
 
-It accepts [mistseed](https://www.npmjs.com/package/@tik-choco/mistseed)-compatible
-`DidSigner` and `DelegationV1` types and supports Ed25519 `did:key` and
-tc-sign-compatible canonical JSON.
+It defines `DidSigner` and `DelegationV1` types that are structurally identical to
+[mistseed](https://www.npmjs.com/package/@tik-choco/mistseed)'s (mistseed itself is optional) and
+supports Ed25519 `did:key` and tc-sign-compatible canonical JSON.
 
 ## Features
 

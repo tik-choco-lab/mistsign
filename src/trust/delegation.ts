@@ -6,9 +6,25 @@ import { utf8 } from '../bytes.js'
 import { CLOCK_SKEW, MAX_DELEGATION_DURATION, nowInstant, parseTime } from '../time.js'
 import type { Instant, TimeInput } from '../time.js'
 import { verifyEd25519 } from '../wire.js'
-import type { DelegationV1 } from '@tik-choco/mistseed/identity/core'
 
-export type { DelegationV1 } from '@tik-choco/mistseed/identity/core'
+/**
+ * Root-signed delegation to a leaf key. Structurally identical to `DelegationV1`
+ * in `@tik-choco/mistseed/identity/core`; mistsign defines it here so it works
+ * without mistseed installed (src/mistseed-compat.test.ts keeps them in sync).
+ * A type alias, not an interface, so it stays assignable to JSON index signatures.
+ */
+export type DelegationV1 = {
+  v: 1
+  /** did:key of the root identity (the permanent, cross-origin person id). */
+  root: string
+  /** did:key of the delegate (typically an origin-local browser identity). */
+  leaf: string
+  /** RFC 3339 UTC, millisecond precision, `Z` suffix. */
+  iat: string
+  exp: string
+  /** Ed25519 signature by `root` over the canonical delegation without `sig`, base64url (no padding). */
+  sig: string
+}
 export interface DelegationOptions { now?: TimeInput; leaf?: string }
 
 /** Keep only the six DelegationV1 fields; unknown fields are not root-signed. */

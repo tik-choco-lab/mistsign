@@ -2,7 +2,7 @@
 // install the tarball into a scratch project, type-check and import every export,
 // and sign and verify a file through the packaged code. Run `npm run build` first.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,8 +27,9 @@ try {
   const pkgDir = join(work, 'node_modules/@tik-choco/mistsign')
   mkdirSync(pkgDir, { recursive: true })
   run('tar', ['-xzf', join(work, packed.filename), '-C', pkgDir, '--strip-components=1'])
-  // Peer and type dependencies come from this checkout; the check needs no network.
-  for (const dep of ['preact', '@tik-choco/mistseed', '@tik-choco/mistlib-web']) {
+  // Only preact (optional peer of ./preact) is linked from this checkout, so the check needs no network.
+  // @tik-choco/mistseed is deliberately absent: mistsign must type-check and run without it.
+  for (const dep of ['preact']) {
     if (!existsSync(join(repo, 'node_modules', dep))) continue
     mkdirSync(dirname(join(work, 'node_modules', dep)), { recursive: true })
     symlinkSync(join(repo, 'node_modules', dep), join(work, 'node_modules', dep), 'junction')
@@ -40,6 +41,18 @@ try {
   for (const file of files) {
     if (/\.test\.|(^|\/)src\/|\.tsbuildinfo$/.test(file)) fail(`ships a development file: ${file}`)
   }
+  // The shipped code must not reference mistseed; mentions in comments are fine.
+  const stripComments = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\w'"`])\/\/.*$/gm, '$1')
+  const scan = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) scan(path)
+      else if (/\.(d\.ts|js)$/.test(entry.name) && /mistseed/.test(stripComments(readFileSync(path, 'utf8')))) {
+        fail(`${path.slice(pkgDir.length + 1)} references mistseed`)
+      }
+    }
+  }
+  scan(join(pkgDir, 'dist'))
   const subpaths = Object.keys(pkg.exports)
   for (const [subpath, target] of Object.entries(pkg.exports)) {
     for (const file of typeof target === 'string' ? [target] : Object.values(target)) {
@@ -51,11 +64,15 @@ try {
     .map(subpath => '@tik-choco/mistsign' + subpath.slice(1))
   const consumer = `
 import { signFile, verify } from '@tik-choco/mistsign'
+import type { DidSigner } from '@tik-choco/mistsign'
+import type { DelegationV1 } from '@tik-choco/mistsign/trust'
 import { createTestSignerFromLabel } from '@tik-choco/mistsign/testing'
 ${modules.map((name, i) => `import * as m${i} from '${name}'`).join('\n')}
 export const loaded: object[] = [${modules.map((_, i) => `m${i}`).join(', ')}]
 const bytes = new TextEncoder().encode('package check\\n')
-const signer = await createTestSignerFromLabel('mistsign package check')
+const signer: DidSigner = await createTestSignerFromLabel('mistsign package check')
+const delegation: DelegationV1 = { v: 1, root: signer.did, leaf: signer.did, iat: '', exp: '', sig: '' }
+if (delegation.v !== 1) throw new Error('unreachable')
 const signature = await signFile(bytes, signer, { name: 'a.txt' })
 const outcome = await verify({ signature, content: bytes, contentName: 'a.txt', options: { expect: signer.did } })
 if (outcome.status !== 'verified') throw new Error('packaged verify returned ' + outcome.status)
@@ -72,7 +89,10 @@ console.log('imported ' + loaded.length + ' exports; signed and verified with th
   }))
   const tsc = spawnSync(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '-p', work], { cwd: work, encoding: 'utf8' })
   if (tsc.status !== 0) fail(`consumer type check failed:\n${tsc.stdout}${tsc.stderr}`)
-  writeFileSync(join(work, 'consumer.mjs'), consumer.replace('export const loaded: object[]', 'export const loaded'))
+  writeFileSync(join(work, 'consumer.mjs'), consumer
+    .replace(/^import type .*\n/gm, '')
+    .replace('export const loaded: object[]', 'export const loaded')
+    .replace(/: (DidSigner|DelegationV1) =/g, ' ='))
   const node = spawnSync(process.execPath, ['consumer.mjs'], { cwd: work, encoding: 'utf8' })
   if (node.status !== 0) fail(`consumer run failed:\n${node.stdout}${node.stderr}`)
   else process.stdout.write(node.stdout)
