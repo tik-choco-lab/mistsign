@@ -11,6 +11,7 @@ npm run typecheck
 npm test
 npm run build
 npm run test:package   # after build: installs the packed tarball offline and signs/verifies with it
+npm run test:install   # after build: installs it from npm alone and next to mistseed (needs the network)
 ```
 
 `npm run test:browser` runs the shared suites in Chromium, Firefox and WebKit (needs Playwright browsers).
