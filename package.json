@@ -1,6 +1,6 @@
 {
   "name": "@tik-choco/mistsign",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Electronic signatures, trust evaluation, RFC 3161 timestamps, and multi-party agreements for browsers and Node.js, compatible with the mistsign CLI.",
   "keywords": [
     "signature",
