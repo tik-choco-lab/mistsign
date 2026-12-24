@@ -95,8 +95,12 @@ async function checkMistlSignature(signature: Uint8Array, file: File, mistlRootD
 
 - 合意書: `verifyAgreement` に `directOnly: true` を渡し、委任による意思表示を算入しない。
   委任を認める場合は、`decisions[].fromId` をアプリが登録した署名用の leaf と照合する。
-- ファイル署名: `verify` の結果の `result.signer.delegated` と `result.signer.leaf` を見て、
+- ファイル署名: `verify` の `options` に `directOnly: true` を渡し、委任が付いた署名を認めない
+  （`delegation-not-allowed`。CLI では `mistsign verify --direct-only`）。委任が無効でも、leaf の直接署名としては扱わない。
+  委任を認める場合は、結果の `result.signer.delegated` と `result.signer.leaf` を見て、
   委任による署名なら `leaf` を登録済みの署名用の鍵と照合する。
+
+MISTL の root に紐づけた mistsign の鍵による署名も委任による署名なので、`directOnly` では認められない。
 
 登録済みの leaf は、署名や束の中からではなく、root DID と同じく信頼できる別の経路で受け取る。
 

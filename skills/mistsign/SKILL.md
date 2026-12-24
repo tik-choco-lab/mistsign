@@ -51,6 +51,8 @@ export async function signAndCheck(file: File, signer: DidSigner, expectedDid: s
 - Allowed-signers files, revocation documents and timestamps are verifier options:
   `options.signers`, `options.revocations`, `options.timestamp` with `options.tsaRoots`, and
   `options.requireTimestamp`. Helpers are in `@tik-choco/mistsign/trust` and `/timestamp`.
+- A delegation does not say what it was issued for. When only the person's own key may sign, set
+  `options.directOnly: true`; any signature with a delegation attached is then `invalid`.
 
 ## 3. Agreements (M-of-N approval)
 

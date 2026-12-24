@@ -10,7 +10,7 @@ export type ErrorCode =
   | 'document-too-large' | 'invalid-did' | 'invalid-format' | 'missing-signature'
   | 'invalid-file-info' | 'invalid-file-size' | 'invalid-sha256' | 'invalid-time'
   | 'signature-mismatch' | 'file-mismatch' | 'future-signed-at'
-  | 'invalid-delegation' | 'invalid-revocation' | 'invalid-signers'
+  | 'invalid-delegation' | 'delegation-not-allowed' | 'invalid-revocation' | 'invalid-signers'
   | 'signer-name-without-signers' | 'signer-name-mismatch' | 'signer-root-required'
   | 'signer-type-mismatch' | 'signer-outside-period' | 'signer-unlisted'
   | 'expect-mismatch' | 'revoked-without-timestamp' | 'timestamp-required'

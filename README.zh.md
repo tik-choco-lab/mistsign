@@ -99,6 +99,10 @@ ESS 属性和 X.509 证书链，并以通过验证的 `genTime` 作为核查委�
 如果令牌未能通过基于所提供信任根的验证，`verify` 会返回 `invalid`。默认情况下，省略令牌或信任根时，
 `verify` 会使用签名者自行声明的签名时间。可设置 `requireTimestamp: true`，要求时间戳通过验证。
 
+委托不包含用途信息，因此默认情况下，持有有效委托的密钥所作的签名会被视为 root 的签名。
+如果只接受签名者本人密钥的签名，可设置 `directOnly: true`：附带委托的签名无论委托是否有效，
+都会返回 `invalid`（`delegation-not-allowed`）。
+
 合议 API 支持创建 `mistsign:agreement` v1 提案，为接受、拒绝或撤回决定签名，将决定和相关证据
 打包，再通过 `verifyAgreement` 判定是否满足提案的成立条件。详见 [合议规范](docs/AGREEMENT.md)。
 

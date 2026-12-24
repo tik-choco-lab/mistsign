@@ -105,6 +105,11 @@ that fails verification against the supplied roots yields `invalid`. By default,
 omitting either the token or the roots leaves the signing time self-declared. Set
 `requireTimestamp: true` to require a verified timestamp.
 
+A delegation does not say what it was issued for, so by default a signature from any
+validly delegated key counts as its root. Set `directOnly: true` to accept only signatures
+made by the signer's own key: a signature with a delegation attached, valid or not, yields
+`invalid` (`delegation-not-allowed`).
+
 The agreement API creates `mistsign:agreement` v1 proposals, signs accept, reject,
 or withdraw decisions, and bundles the decisions and supporting evidence.
 `verifyAgreement` checks whether the proposal's formation rules are met. See the [agreement specification](docs/AGREEMENT.md).

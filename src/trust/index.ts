@@ -14,4 +14,9 @@ export interface TrustPolicy {
   signerName?: string
   revocations?: readonly JsonInput[]
   requireTimestamp?: boolean
+  /**
+   * Reject any signature that carries a delegation, valid or not. `DelegationV1` does not
+   * say what it was issued for, so a leaf delegated for another use also signs as its root.
+   */
+  directOnly?: boolean
 }

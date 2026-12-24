@@ -186,6 +186,8 @@ export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
     if (judgeTime >= parseTime(applied.revocation.revokedAt)) return invalid('revoked-at-timestamp')
     result.revocation.beforeRevocation = true
   }
+  // An invalid delegation is refused too, not downgraded to a direct leaf signature (as in agreements).
+  if (opts.directOnly && result.delegation) return invalid('delegation-not-allowed')
   if (opts.expect && opts.expect !== result.signer.id && opts.expect !== leaf) return invalid('expect-mismatch')
   if (signers !== undefined) {
     const match = matchSignerAt(signers, leaf, result.signer.root ?? '', SIGNATURE_TYPE, opts.signerName ?? '', judgeTime)
