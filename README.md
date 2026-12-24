@@ -86,6 +86,9 @@ is handled by mistsign. `signFile` also accepts Blob, Uint8Array and
 ReadableStream<Uint8Array> with an explicit `{ name: 'report.pdf' }` option.
 File content is hashed incrementally.
 
+A `did:key` whose Ed25519 public key has small order or a non-canonical encoding is
+rejected everywhere a DID is read (`invalid-did` for a signer).
+
 `verify` returns a machine-readable `status` (`verified`, `signer-unconfirmed`,
 `invalid` or `error`), `exitCode` (0, 2 or 1), and a detailed `result` (or an
 error `diagnostic`). Without `expect` or an allowed signers list, an otherwise

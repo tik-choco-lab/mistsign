@@ -41,6 +41,8 @@ export async function signAndCheck(file: File, signer: DidSigner, expectedDid: s
 
 - Inputs other than `File` need a name: `signFile(bytes, signer, { name: 'report.pdf' })`, and the
   verifier passes the same `contentName`.
+- A `did:key` with a small-order or non-canonically encoded public key is rejected as `invalid-did`;
+  keys from a normal generator are never affected.
 - `expectedDid` must reach the verifier through a trusted channel, not from the signature file.
 - Treat only `status === 'verified'` as success. `signer-unconfirmed` means the bytes match but no
   `expect` or allowed-signers list confirmed who signed; it still has `exitCode` 0.

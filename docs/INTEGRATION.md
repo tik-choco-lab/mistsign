@@ -88,6 +88,18 @@ async function checkMistlSignature(signature: Uint8Array, file: File, mistlRootD
 
 `signFile` は署名の前に委任を確かめ、期限外や leaf の不一致なら `invalid-delegation` で失敗する。
 
+### 委任の用途を確かめる
+
+`DelegationV1` には用途の欄がない。有効な委任を持つ leaf の署名は、その委任を何のために出したかに
+かかわらず root の署名として扱われる。用途を限る必要があるアプリは、次のどちらかで確かめる。
+
+- 合意書: `verifyAgreement` に `directOnly: true` を渡し、委任による意思表示を算入しない。
+  委任を認める場合は、`decisions[].fromId` をアプリが登録した署名用の leaf と照合する。
+- ファイル署名: `verify` の結果の `result.signer.delegated` と `result.signer.leaf` を見て、
+  委任による署名なら `leaf` を登録済みの署名用の鍵と照合する。
+
+登録済みの leaf は、署名や束の中からではなく、root DID と同じく信頼できる別の経路で受け取る。
+
 ## 失効と時刻
 
 - 委任の有効期間は署名日時（`signedAt`）で判定する。時刻証明がない場合、`signedAt` は署名者の自己申告になる。

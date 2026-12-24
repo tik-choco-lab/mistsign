@@ -86,7 +86,7 @@ mistsign を、mistlib を利用するアプリに複数の当事者の署名に
 
 | 共通型 | 形式 |
 | --- | --- |
-| DID | Ed25519 did:key（did:key:z + base58btc(0xed 0x01 + 32 byte 公開鍵)、正規表記56文字）。復号と再符号化も検査。DID URL、did:web 等は v1 の署名鍵には不可。 |
+| DID | Ed25519 did:key（did:key:z + base58btc(0xed 0x01 + 32 byte 公開鍵)、正規表記56文字）。復号と再符号化も検査し、位数の小さい公開鍵と正規でない符号化の公開鍵は拒否する。DID URL、did:web 等は v1 の署名鍵には不可。 |
 | Digest | SHA-256 の小文字16進64桁。 |
 | ContentId | `sha256:` + Digest（合意 ID・意思表示 ID）。 |
 | Signature | Ed25519 64 byte の厳密なパディングなし Base64URL。非正規表記を拒否。 |

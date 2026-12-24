@@ -83,6 +83,9 @@ async function signAndVerify(file: File, signer: DidSigner, expectedDid: string)
 ReadableStream<Uint8Array>，此时需显式传入 `{ name: 'report.pdf' }` 等文件名选项。
 文件内容采用增量哈希计算。
 
+如果 `did:key` 中的 Ed25519 公钥是小阶点或编码不规范，所有读取 DID 的位置都会拒绝它
+（签名者为此类 DID 时返回 `invalid-did`）。
+
 `verify` 返回机器可读的 `status`（`verified`、`signer-unconfirmed`、`invalid` 或
 `error`）、`exitCode`（0、2 或 1）和详细的 `result`（输入错误则返回 `diagnostic`）。
 若未指定 `expect` 或允许签名者列表，即使签名有效，状态也是 `signer-unconfirmed`。

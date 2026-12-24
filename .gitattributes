@@ -3,3 +3,6 @@ test/vectors/*.json -text
 
 # Interop fixtures produced by mistl and the mistsign CLI; keep their exact bytes.
 test/interop/* -text
+
+# Shared with the other did:key implementations; compare byte for byte.
+test/didkey/*.json -text

@@ -85,6 +85,9 @@ async function signAndVerify(file: File, signer: DidSigner, expectedDid: string)
 `signFile` は Blob、Uint8Array、ReadableStream<Uint8Array> も
 `{ name: 'report.pdf' }` のように名前を明示すれば利用できる。ファイル内容は逐次ハッシュ化する。
 
+Ed25519 公開鍵の位数が小さい、または符号化が正規でない `did:key` は、DID を読むすべての箇所で
+拒否する（署名者の場合は `invalid-did`）。
+
 `verify` は機械可読の `status`（`verified`、`signer-unconfirmed`、`invalid`、`error`）、
 `exitCode`（0、2、1）と詳細な `result`（または入力エラーの `diagnostic`）を返す。
 `expect` も署名者一覧もなければ、有効な署名でも `signer-unconfirmed` となる。
