@@ -2,6 +2,8 @@ import type { FileInput } from '../content.js'
 import type { JsonInput, JsonObject, JsonValue } from '../json.js'
 import type { TimeInput } from '../time.js'
 import type { DelegationV1 } from '../trust/delegation.js'
+import type { GrantV1 } from '../trust/grant.js'
+import type { StateV1 } from '../trust/state.js'
 import type { RevocationEvaluation } from '../trust/revocation.js'
 import type { AgreementCode, NoticeCode } from './errors.js'
 
@@ -53,13 +55,21 @@ export interface Decision extends Extensions {
   signedAt: string
   signature: string
   comment?: string
+  /** `agreement` grant of the party to `fromId`. */
+  grant?: GrantV1
+  /** SHA-256 of the party's state record when it decided. Present exactly when `grant` is. */
+  stateDigest?: string
+  /** Legacy. The document still parses, but the decision never counts. */
   delegation?: DelegationV1
 }
 export interface DecisionOptions extends Extensions {
   signedAt?: TimeInput
   party?: string
   comment?: string
-  delegation?: DelegationV1
+  /** `agreement` grant issued to the signer. Requires `state`. */
+  grant?: GrantV1
+  /** The grant issuer's current state record. Its digest is signed; attach the record itself to the bundle. */
+  state?: JsonInput | StateV1
 }
 export type DecisionInput = Decision | JsonInput
 export interface TimestampAttachment { decisionId: string; tokenBase64: string }
@@ -77,6 +87,8 @@ export interface Attachments {
   proofs?: ProofAttachment[]
   contents?: ContentAttachment[]
   revocations?: JsonObject[]
+  /** State records of the parties who decided through a grant. */
+  states?: StateV1[]
 }
 export interface Bundle extends Attachments {
   type: typeof BUNDLE
@@ -106,6 +118,10 @@ export interface AgreementOptions {
   tsaRoots?: readonly JsonInput[]
   signers?: JsonInput
   revocations?: readonly JsonInput[]
+  /** State records the verifier holds, in addition to those in the bundle. */
+  states?: readonly (JsonInput | StateV1)[]
+  /** The verifier's own DID, matched against a grant's `to`. */
+  verifier?: string
   directOnly?: boolean
   requireContent?: boolean
   contents?: Readonly<Record<string, FileInput>>
@@ -126,7 +142,13 @@ export interface DecisionResult extends RevocationEvaluation {
   signatureValid: true
   eligible: boolean
   time: DecisionTime
-  delegation?: { valid?: boolean; root: string }
+  /**
+   * `valid` is absent when the decision's timestamp is invalid, so that there is no time to judge the grant at.
+   * `reason` names the failed check, as in `ResultGrant`.
+   */
+  grant?: { valid?: boolean; iss: string; reason?: string }
+  /** Present only for a legacy `DelegationV1`, which is always excluded. */
+  delegation?: { root: string; valid: false }
   identity: { checked: boolean; name?: string }
   exclusions: AgreementCode[]
   notices: NoticeCode[]

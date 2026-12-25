@@ -10,6 +10,7 @@ export type AgreementCode =
   | 'timestamp-invalid' | 'timestamp-required' | 'timestamp-time-conflict' | 'future-signed-at'
   | 'invalid-delegation' | 'delegation-not-allowed' | 'revoked-without-timestamp' | 'revoked-at-or-after'
   | 'decision-after-deadline' | 'signer-root-required' | 'signer-type-mismatch' | 'signer-outside-period'
+  | 'legacy-delegation' | 'invalid-grant' | 'missing-state' | 'invalid-state' | 'signer-stopped'
   | 'signer-unlisted' | 'extension-requirement-failed'
 
 export type NoticeCode = 'conflicting-decisions' | 'self-declared-time' | 'identity-unchecked'

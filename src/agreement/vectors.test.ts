@@ -8,7 +8,8 @@ import { AgreementError, agreementId, decisionId, mergeBundles, parseProposal, s
   verifyAgreement, verifyDecision } from './index.js'
 import type { AgreementOptions, AgreementResult, Choice, ContentAttachment, DecisionOptions } from './index.js'
 
-type Input = Omit<AgreementOptions, 'contents'> & DecisionOptions & {
+type Input = Omit<AgreementOptions, 'contents'> & Omit<DecisionOptions, 'state'> & {
+  state?: string
   mode: 'proposal' | 'verify' | 'merge' | 'decision'
   proposal?: string
   proposalBase64?: string
@@ -40,6 +41,25 @@ function stream(fixture: NonNullable<Input['contents']>[number]) {
     else controller.close()
   } })
 }
+/** Which of the bundle's `timestamps` the first decision must adopt, for every case with a verified time. */
+const adoptedTokens: Record<string, number> = {
+  'tsa-at-deadline': 0,
+  'tsa-subms-after-deadline': 0,
+  'tsa-at-future-skew': 0,
+  'tsa-signed-at-skew': 0,
+  'tsa-signed-at-conflict': 0,
+  'tsa-hour-late': 0,
+  'tsa-select-earliest-good': 2,
+  'revoked-at-tsa-equal': 0,
+  'revoked-at-tsa-before': 0,
+  'grant-proven-before-revocation': 0,
+  'grant-proven-at-revocation': 0,
+  'proposal-requires-verified-time': 0,
+}
+async function adoptedDigest(id: string, bundle: string) {
+  const token = bytes(JSON.parse(bundle).timestamps[adoptedTokens[id]].tokenBase64)
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', token)), b => b.toString(16).padStart(2, '0')).join('')
+}
 const raw = (s?: string, encoded?: string) => s ?? bytes(encoded!)
 const vectors = JSON.parse(fixture) as { version: number; category: string; cases: Vector[] }
 describe('agreement v1 common vectors', () => {
@@ -47,6 +67,12 @@ describe('agreement v1 common vectors', () => {
     expect(vectors.version).toBe(1)
     expect(vectors.category).toBe('agreement')
     expect(new Set(vectors.cases.map(c => c.id)).size).toBe(vectors.cases.length)
+  })
+  it('names the adopted token of every verified time', () => {
+    const verified = vectors.cases.flatMap(({ id, expected }) =>
+      ((expected.result as { decisions?: { time?: { status?: string } }[] } | undefined)?.decisions ?? [])
+        .flatMap((d, i) => d.time?.status === 'verified' ? [`${id}[${i}]`] : []))
+    expect(verified.sort()).toEqual(Object.keys(adoptedTokens).map(id => `${id}[0]`).sort())
   })
   for (const { id, input, expected } of vectors.cases) {
     it(id, async () => {
@@ -64,7 +90,7 @@ describe('agreement v1 common vectors', () => {
             const signer = await createTestSignerFromLabel(input.seedLabel!)
             if (input.signerSeedLabel) signer.sign = (await createTestSignerFromLabel(input.signerSeedLabel)).sign
             const opts: DecisionOptions = { signedAt: input.signedAtMs, party: input.party }
-            for (const key of ['comment', 'delegation', 'extensions', 'criticalExtensions'] as const) {
+            for (const key of ['comment', 'grant', 'state', 'extensions', 'criticalExtensions'] as const) {
               if (key in input) Object.assign(opts, { [key]: input[key] })
             }
             const doc = await signDecision(input.proposal!, input.decision!, signer, opts)
@@ -108,7 +134,8 @@ describe('agreement v1 common vectors', () => {
           for (let i = 0; i < wanted.length; i++) {
             const time = wanted[i].time
             if (time && 'rejectedTokens' in time) {
-              expect(actual.result.decisions[i].time).toEqual(time)
+              expect(actual.result.decisions[i].time).toEqual(
+                id in adoptedTokens ? { ...time, tokenDigest: await adoptedDigest(id, input.bundle!) } : time)
             }
           }
         }

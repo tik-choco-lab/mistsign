@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { canonicalJson, parseStrictJson, didKeyFromEd25519PublicKey, ed25519PublicKeyFromDidKey,
   signFile, signingPayload, timestampDigest, verify } from './index.js'
 import type { ErrorCode, JsonInput, VerifyOptions, VerificationResult, VerificationStatus } from './index.js'
-import { verifyDelegation, verifyRevocation } from './trust/index.js'
+import { parseDelegation, verifyDelegation, verifyRevocation } from './trust/index.js'
 import type { DelegationV1 } from './trust/index.js'
+import { signRaw } from './grant.fixture.js'
 import { createTestSignerFromLabel } from './testing/index.js'
 import { verifyTimestamp } from './timestamp/index.js'
 import type { TimestampFailureCode } from './timestamp/index.js'
@@ -86,9 +87,17 @@ describe('signature', () => {
   >('signature')) {
     it(id, async () => {
       const signer = await createTestSignerFromLabel(input.seedLabel)
-      const run = () => signFile(bytes(input.file.dataBase64), { ...signer, did: input.fromId ?? signer.did }, {
-        name: input.file.name, signedAt: input.signedAtMs, comment: input.comment, delegation: input.delegation,
-      })
+      const { name, dataBase64 } = input.file
+      const options = { name, signedAt: input.signedAtMs, comment: input.comment }
+      const claimed = { ...signer, did: input.fromId ?? signer.did }
+      // Signatures from before grants stay reproducible, although signFile no longer issues them.
+      const run = async () => {
+        const { delegation } = input
+        if (delegation === undefined) return signFile(bytes(dataBase64), claimed, options)
+        await expect(signFile(bytes(dataBase64), claimed, { ...options, delegation } as never)).rejects.toThrow('legacy-delegation-not-allowed')
+        if (!await verifyDelegation(delegation, { now: input.signedAtMs, leaf: claimed.did })) throw new Error('invalid delegation')
+        return utf8(await signRaw(bytes(dataBase64), claimed, options, { delegation: parseDelegation(canonicalJson(delegation)) }))
+      }
       if (!expected.valid) await expect(run()).rejects.toThrow()
       else {
         const signature = await run()
@@ -238,7 +247,8 @@ describe('verify', () => {
   for (const { id, input, expected } of cases) {
     it(id, async () => {
       const options: VerifyOptions = {
-        now: input.nowMs, expect: input.expect, requireTimestamp: input.requireTimestamp,
+        // These vectors predate grants and fix how a legacy delegation is read on request.
+        allowLegacyDelegation: true, now: input.nowMs, expect: input.expect, requireTimestamp: input.requireTimestamp,
         timestamp: input.timestampBase64 === undefined ? undefined : bytes(input.timestampBase64),
         tsaRoots: input.rootsBase64?.map(bytes), revocations: input.revocations,
         signers: input.signers, signerName: input.signerName,
@@ -256,11 +266,14 @@ describe('verify', () => {
       } else {
         const { notices, errors, ...machine } = outcome.result
         const { notices: goNotices, errors: goErrors, ...goMachine } = expected.result!
+        // The upstream copy predates the `legacy` mark.
+        if (goMachine.delegation) goMachine.delegation = { ...goMachine.delegation, legacy: true }
         expect(machine).toStrictEqual(goMachine)
-        expect(notices).toHaveLength(goNotices.length)
+        const known = notices.filter(notice => notice !== 'legacy-delegation')
+        expect(known).toHaveLength(goNotices.length)
         expect(errors).toHaveLength(goErrors.length)
         const late = ['timestamp-late', 'timestamp-future-boundary', 'timestamp-expired-delegation'].includes(id)
-        expect(notices).toEqual(goNotices.map(() => late ? 'timestamp-late' : 'signer-period-self-declared'))
+        expect(known).toEqual(goNotices.map(() => late ? 'timestamp-late' : 'signer-period-self-declared'))
         expect(errors).toEqual(EXPECTED_CODES[id] === undefined ? [] : [EXPECTED_CODES[id]])
       }
     })

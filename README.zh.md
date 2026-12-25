@@ -45,14 +45,13 @@ npm install @tik-choco/mistsign
 ## CLI 与 MISTL
 
 同样的 `.tcsig` 签名也可以用 `mistsign` CLI 创建和验证。身份由
-[MISTL](https://github.com/tik-choco/mistl) 提供：MISTL 的根 DID 委托给 mistsign 密钥后，
+[MISTL](https://github.com/tik-choco/mistl) 提供：MISTL 的根 DID 向 mistsign 密钥签发用途为 `file-sign` 的 Grant 后，
 其签名即视为该 MISTL 身份的签名。
 
 ```sh
 go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
 mistsign key generate
-mistl key delegate --leaf "$(mistsign key did)" > link.json
-mistsign key link link.json
+mistl key link-mistsign                                  # file-sign Grant（默认 7 天）
 mistsign report.pdf                                      # → report.pdf.tcsig
 mistsign verify --expect <mistl key did 显示的 DID> report.pdf
 ```
@@ -89,22 +88,42 @@ ReadableStream<Uint8Array>，此时需显式传入 `{ name: 'report.pdf' }` 等�
 `verify` 返回机器可读的 `status`（`verified`、`signer-unconfirmed`、`invalid` 或
 `error`）、`exitCode`（0、2 或 1）和详细的 `result`（输入错误则返回 `diagnostic`）。
 若未指定 `expect` 或允许签名者列表，即使签名有效，状态也是 `signer-unconfirmed`。
-允许签名者列表、委托和撤销检查可通过 `@tik-choco/mistsign/trust` 使用。
+允许签名者列表、Grant、状态记录和撤销检查可通过 `@tik-choco/mistsign/trust` 使用。
 
 支持提供 Web Crypto Ed25519 的浏览器和 Node.js 22 及以上版本。
 
 要验证 RFC 3161 时间戳，请将 DER 编码的令牌通过 `options.timestamp` 传给 `verify`，
 并通过 `options.tsaRoots` 提供时间戳机构（TSA）的受信任根证书。验证过程会检查 CMS 签名、
-ESS 属性和 X.509 证书链，并以通过验证的 `genTime` 作为核查委托、撤销和允许签名者列表的时间依据。
+ESS 属性和 X.509 证书链，并以通过验证的 `genTime` 作为核查 Grant、撤销和允许签名者列表的时间依据。
 如果令牌未能通过基于所提供信任根的验证，`verify` 会返回 `invalid`。默认情况下，省略令牌或信任根时，
 `verify` 会使用签名者自行声明的签名时间。可设置 `requireTimestamp: true`，要求时间戳通过验证。
 
-委托不包含用途信息，因此默认情况下，持有有效委托的密钥所作的签名会被视为 root 的签名。
-如果只接受签名者本人密钥的签名，可设置 `directOnly: true`：附带委托的签名无论委托是否有效，
-都会返回 `invalid`（`delegation-not-allowed`）。
+### 以另一个 DID 的身份签名
+
+设备密钥附上由本人 root 签发、用途为 `file-sign` 的 [Grant](https://github.com/tik-choco-lab/protocol)，
+即可以 root DID 的身份签名。
+
+```ts
+const signature = await signFile(file, deviceSigner, { grant })
+const outcome = await verify({ signature, content: file, options: { expect: rootDid, states } })
+```
+
+- 其他用途（例如 `chat`）的 Grant 会返回 `invalid`（`invalid-grant`），未通过的检查项见 `result.grant.reason`。
+  无效的 Grant 不会被忽略，也不会退回为设备自身 DID 的签名。
+- `states` 用于传入 root 签名的状态记录，其中列出已撤销的设备和 Grant。没有 24 小时以内的记录时，签名仍然有效，
+  但会附带 `revocation-unchecked` 提示；设置 `requireState: true` 则会拒绝（`invalid-grant`，`reason` 为 `state-unavailable` 或 `state-stale`）。
+- 已过期的 Grant 对过期前日期的签名仍然有效，而该日期由签名者自行声明。如需防范过期密钥泄露，请使用
+  `requireTimestamp: true`。
+- 设置 `directOnly: true` 时，只接受签名者本人密钥的签名（`delegation-not-allowed`）。
+
+旧的 `DelegationV1` 不包含用途信息，因此附带它的签名会返回 `invalid`（`legacy-delegation-not-allowed`），
+`signFile` 也不再创建此类签名。仅在核查 Grant 出现之前签名的文件时，才设置 `allowLegacyDelegation: true`，
+此时结果会附带 `legacy-delegation` 提示。
 
 合议 API 支持创建 `mistsign:agreement` v1 提案，为接受、拒绝或撤回决定签名，将决定和相关证据
-打包，再通过 `verifyAgreement` 判定是否满足提案的成立条件。详见 [合议规范](docs/AGREEMENT.md)。
+打包，再通过 `verifyAgreement` 判定是否满足提案的成立条件。
+设备代表当事方作出决定时，需要用途为 `agreement` 的 Grant（最长 24 小时）和该当事方的状态记录；
+旧格式的委托不计入，也没有允许它的选项。详见 [合议规范](docs/AGREEMENT.md)。
 
 ## API
 
@@ -113,7 +132,7 @@ ESS 属性和 X.509 证书链，并以通过验证的 `genTime` 作为核查委�
 | 子路径 | 作用 |
 | --- | --- |
 | `.` | 签名、验证、Ed25519 `did:key` 和规范化 JSON |
-| `./trust` | 委托、撤销和允许签名者列表 |
+| `./trust` | Grant、状态记录、撤销、允许签名者列表，以及旧格式的委托 |
 | `./agreement` | 提案、签署决定、证据打包和成立判定 |
 | `./transport` | 签名请求与收集（计划中，仅预留入口） |
 | `./timestamp` | RFC 3161 时间戳验证 |

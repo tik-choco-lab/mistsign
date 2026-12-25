@@ -1,13 +1,15 @@
 // Signatures made through MISTL (`mistl key link-mistsign` + `mistl sign`, which
 // runs the mistsign CLI) and by this library with a delegation from
 // `mistl key delegate` all verify as the same MISTL root DID.
+// They carry the legacy DelegationV1, so verifying them needs `allowLegacyDelegation`.
 // Test data only: see test/interop/README.md.
 import { describe, expect, it } from 'vitest'
-import { signFile, verify } from './index.js'
+import { verify } from './index.js'
 import { prettyJson } from './json.js'
 import { verifyDelegation, verifyRevocation } from './trust/index.js'
 import type { DelegationV1 } from './trust/index.js'
 import { createTestSignerFromLabel } from './testing/index.js'
+import { signRaw } from './grant.fixture.js'
 import { REVOKED_AT, testRevocation } from './interop.fixture.js'
 import data from '../test/interop/interop.json' with { type: 'json' }
 
@@ -22,7 +24,7 @@ const content = () => utf8(data.content.text)
 const signatures = Object.entries(data.signatures)
 const check = (signature: string, body: Uint8Array, expectDid?: string, now = NOW, revocations?: string[]) => verify({
   signature, content: body, contentName: data.content.name,
-  options: { now, ...expectDid === undefined ? {} : { expect: expectDid }, ...revocations ? { revocations } : {} },
+  options: { now, allowLegacyDelegation: true, ...expectDid === undefined ? {} : { expect: expectDid }, ...revocations ? { revocations } : {} },
 })
 
 describe('interop with MISTL and the mistsign CLI', () => {
@@ -45,7 +47,10 @@ describe('interop with MISTL and the mistsign CLI', () => {
     const leaf = keys[sig.leaf as keyof typeof keys].did
     expect(outcome.result.signer).toMatchObject({ id: ROOT, leaf, root: ROOT, delegated: true })
     expect(outcome.result.identity).toEqual({ checked: true, by: ['expect'] })
+    expect(outcome.result.notices).toEqual(['legacy-delegation'])
     expect((await check(sig.tcsig, content())).status).toBe('signer-unconfirmed')
+    expect(await verify({ signature: sig.tcsig, content: content(), contentName: data.content.name, options: { now: NOW, expect: ROOT } }))
+      .toMatchObject({ status: 'invalid', result: { errors: ['legacy-delegation-not-allowed'] } })
   })
 
   it.each(signatures)('%s rejects altered content and another expected DID', async (_id, sig) => {
@@ -62,11 +67,10 @@ describe('interop with MISTL and the mistsign CLI', () => {
   it('reproduces the library signature byte for byte', async () => {
     const signer = await createTestSignerFromLabel(keys.libraryLeaf.seedLabel)
     const fixture = JSON.parse(data.signatures.libraryDelegated.tcsig) as { signedAt: string; comment: string }
-    const signature = await signFile(content(), signer, {
+    const signature = await signRaw(content(), signer, {
       name: data.content.name, signedAt: new Date(fixture.signedAt), comment: fixture.comment,
-      delegation: data.delegations.library.document as DelegationV1,
-    })
-    expect(new TextDecoder().decode(signature)).toBe(data.signatures.libraryDelegated.tcsig)
+    }, { delegation: data.delegations.library.document })
+    expect(signature).toBe(data.signatures.libraryDelegated.tcsig)
   })
 
   describe('revocation by the MISTL root', () => {
@@ -138,7 +142,7 @@ describe('revocation issued by mistl key revoke', () => {
   const body = () => utf8(real.content.text)
   const run = (revocations?: string[], target = body()) => verify({
     signature: real.tcsig, content: target, contentName: real.content.name,
-    options: { now: NOW, expect: real.root, ...revocations ? { revocations } : {} },
+    options: { now: NOW, allowLegacyDelegation: true, expect: real.root, ...revocations ? { revocations } : {} },
   })
 
   it('passes verifyRevocation and carries earlier entries into the newer document', async () => {

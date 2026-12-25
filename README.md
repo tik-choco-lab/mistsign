@@ -28,7 +28,7 @@ supports Ed25519 `did:key` and tc-sign-compatible canonical JSON.
 |  |  |
 | --- | --- |
 | **Signatures** | Create and verify detached `.tcsig` v1 signatures |
-| **Trust** | Evaluate delegations, revocations, and allowed signers |
+| **Trust** | Evaluate grants, state records, revocations, and allowed signers |
 | **Timestamps** | Verify RFC 3161 timestamp tokens |
 | **Agreements** | Create proposals, sign decisions, bundle evidence, and evaluate policies such as M-of-N |
 | **Transport** | Request and collect signatures via mistlib (planned) |
@@ -48,13 +48,12 @@ Using an AI coding agent? Point it at [llms.txt](llms.txt), or install the [agen
 
 The same `.tcsig` signatures are made and verified by the `mistsign` CLI, and
 [MISTL](https://github.com/tik-choco/mistl) provides the identity: its root DID
-delegates to a mistsign key, so signatures count as that MISTL identity.
+gives a mistsign key a `file-sign` grant, so signatures count as that MISTL identity.
 
 ```sh
 go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
 mistsign key generate
-mistl key delegate --leaf "$(mistsign key did)" > link.json
-mistsign key link link.json
+mistl key link-mistsign                                  # file-sign grant, 7 days by default
 mistsign report.pdf                                      # -> report.pdf.tcsig
 mistsign verify --expect <did from mistl key did> report.pdf
 ```
@@ -92,7 +91,7 @@ rejected everywhere a DID is read (`invalid-did` for a signer).
 `verify` returns a machine-readable `status` (`verified`, `signer-unconfirmed`,
 `invalid` or `error`), `exitCode` (0, 2 or 1), and a detailed `result` (or an
 error `diagnostic`). Without `expect` or an allowed signers list, an otherwise
-valid signature is `signer-unconfirmed`. Allowed signers, delegations and
+valid signature is `signer-unconfirmed`. Allowed signers, grants, state records and
 revocation checks are available via `@tik-choco/mistsign/trust`.
 
 Supported environments are browsers with Web Crypto Ed25519 and Node.js 22+.
@@ -100,19 +99,40 @@ Supported environments are browsers with Web Crypto Ed25519 and Node.js 22+.
 For RFC 3161 verification, pass a DER-encoded token as `options.timestamp` and trusted
 timestamp authority (TSA) root certificates as `options.tsaRoots` to `verify`. Verification
 checks the CMS signature, ESS attributes, and the X.509 certificate chain. A verified
-`genTime` is used to evaluate delegations, revocations, and allowed signers. A token
+`genTime` is used to evaluate grants, revocations, and allowed signers. A token
 that fails verification against the supplied roots yields `invalid`. By default,
 omitting either the token or the roots leaves the signing time self-declared. Set
 `requireTimestamp: true` to require a verified timestamp.
 
-A delegation does not say what it was issued for, so by default a signature from any
-validly delegated key counts as its root. Set `directOnly: true` to accept only signatures
-made by the signer's own key: a signature with a delegation attached, valid or not, yields
-`invalid` (`delegation-not-allowed`).
+### Signing as another DID
+
+A device key signs as its owner's root DID with a [Grant](https://github.com/tik-choco-lab/protocol)
+issued by that root for the purpose `file-sign`:
+
+```ts
+const signature = await signFile(file, deviceSigner, { grant })
+const outcome = await verify({ signature, content: file, options: { expect: rootDid, states } })
+```
+
+- A grant for any other purpose, such as `chat`, yields `invalid` (`invalid-grant`; `result.grant.reason`
+  names the failed check). An invalid grant never falls back to the device's own DID.
+- `states` takes the root's signed state records, which list revoked devices and grants. Without a
+  record from the last 24 hours the signature stays valid but carries the notice
+  `revocation-unchecked`; `requireState: true` rejects it instead (`invalid-grant`,
+  with `reason` `state-unavailable` or `state-stale`).
+- An expired grant still covers signatures dated before its expiry, and that date is the signer's own
+  claim. Use `requireTimestamp: true` when a leaked, expired key matters.
+- `directOnly: true` accepts only signatures made by the signer's own key (`delegation-not-allowed`).
+
+The older `DelegationV1` does not say what it was issued for, so signatures carrying one are `invalid`
+(`legacy-delegation-not-allowed`) and `signFile` no longer creates them. To check a file signed before
+grants existed, set `allowLegacyDelegation: true`; the result then carries the notice `legacy-delegation`.
 
 The agreement API creates `mistsign:agreement` v1 proposals, signs accept, reject,
 or withdraw decisions, and bundles the decisions and supporting evidence.
-`verifyAgreement` checks whether the proposal's formation rules are met. See the [agreement specification](docs/AGREEMENT.md).
+`verifyAgreement` checks whether the proposal's formation rules are met. A device decides for a party
+only with an `agreement` grant (at most 24 hours) and the party's state record; legacy delegations never
+count, and no option allows them. See the [agreement specification](docs/AGREEMENT.md).
 
 ## API
 
@@ -121,7 +141,7 @@ Package entry points
 | Subpath | Responsibility |
 | --- | --- |
 | `.` | Signing, verification, Ed25519 `did:key`, and canonical JSON |
-| `./trust` | Delegations, revocations, and allowed signers |
+| `./trust` | Grants, state records, revocations, allowed signers, and legacy delegations |
 | `./agreement` | Proposals, signed decisions, evidence bundles, and formation checks |
 | `./transport` | Signature requests and collection (planned, empty entry point) |
 | `./timestamp` | RFC 3161 timestamp verification |

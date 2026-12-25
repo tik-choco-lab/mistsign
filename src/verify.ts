@@ -13,6 +13,10 @@ import { verifyTimestampWithRoots } from './timestamp/verify.js'
 import { parseRoots } from './timestamp/x509.js'
 import type { Certificate, CertificateInput } from './timestamp/x509.js'
 import { verifyDelegationAt } from './trust/delegation.js'
+import { evaluateGrant } from './trust/grant.js'
+import type { ResultGrant } from './trust/grant.js'
+import { DAY, loadStates } from './trust/state.js'
+import type { StateStore } from './trust/state.js'
 import { evaluateRevocations, parseRevocation } from './trust/revocation.js'
 import type { RevocationDocument, RevocationNotice, RevocationResult } from './trust/revocation.js'
 import { matchSignerAt, parseAllowedSigners } from './trust/signers.js'
@@ -36,7 +40,9 @@ export interface VerifyInput {
   progress?: ProgressCallback
 }
 export type VerificationStatus = 'verified' | 'signer-unconfirmed' | 'invalid' | 'error'
-export type NoticeCode = 'signer-period-self-declared' | 'timestamp-late'
+export type { ResultGrant } from './trust/grant.js'
+/** `revocation-unchecked`: no state record of the grant's root from the last 24 hours was supplied. */
+export type NoticeCode = 'signer-period-self-declared' | 'timestamp-late' | 'legacy-delegation' | 'revocation-unchecked'
 export interface ResultSigner { id: string; leaf: string; root?: string; delegated: boolean; name?: string }
 export interface ResultIdentity { checked: boolean; by: ('signers' | 'expect')[] }
 export interface ResultTime {
@@ -51,7 +57,7 @@ export interface ResultTimestamp {
   accuracyMs?: number
   tsa?: string
 }
-export interface ResultDelegation { valid: boolean; iat: string; exp: string }
+export interface ResultDelegation { legacy: true; valid: boolean; iat: string; exp: string }
 export interface VerificationResult {
   valid: boolean
   signer: ResultSigner
@@ -60,6 +66,8 @@ export interface VerificationResult {
   time: ResultTime
   comment?: string
   file: SignatureFileInfo & { nameMatches: boolean }
+  grant?: ResultGrant
+  /** Present only for a legacy `DelegationV1`. */
   delegation?: ResultDelegation
   notices: NoticeCode[]
   errors: ErrorCode[]
@@ -107,6 +115,9 @@ export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
   } catch { return inputError('invalid-revocation') }
   let now: Instant
   try { now = nowInstant(opts.now) } catch { return inputError('invalid-time') }
+  const nowMs = Number(now / MS)
+  let states: StateStore
+  try { states = await loadStates(opts.states ?? [], nowMs) } catch { return inputError('invalid-state') }
   // Go treats the 1 MiB bound as an input error, unlike invalid JSON.
   if (typeof input.signature === 'string') {
     if (input.signature.length > MAX_SIGNATURE_SIZE || utf8.encode(input.signature).length > MAX_SIGNATURE_SIZE) {
@@ -164,30 +175,57 @@ export async function verify(input: VerifyInput): Promise<VerifyOutcome> {
   }
   if (opts.requireTimestamp && result.time.timestamp.status !== 'verified') return invalid('timestamp-required')
 
-  let delegationRoot = ''
-  if (Object.hasOwn(wire, 'delegation')) {
-    result.delegation = { valid: false, iat: '', exp: '' }
-    if (isObject(wire.delegation)) {
-      const d = wire.delegation
-      delegationRoot = text(d.root)
-      result.delegation.iat = text(d.iat)
-      result.delegation.exp = text(d.exp)
-      if (await verifyDelegationAt(d, judgeTime, leaf)) {
-        result.delegation.valid = true
-        result.signer = { id: delegationRoot, root: delegationRoot, leaf, delegated: true }
+  const timeProven = result.time.timestamp.status === 'verified'
+  const judgeMs = Number(judgeTime / MS)
+  const hasGrant = Object.hasOwn(wire, 'grant'), hasDelegation = Object.hasOwn(wire, 'delegation')
+  let claimedRoot = ''
+  // Reported only after revocation documents and directOnly, as in the CLI.
+  let refusal: ErrorCode | undefined
+  const signedFor = (root: string) => { result.signer = { id: root, root, leaf, delegated: true } }
+  if (hasGrant) {
+    const grant = result.grant = await evaluateGrant(wire.grant,
+      { use: 'file-sign', res: '*', at: judgeTime, timeProven, holder: leaf, verifier: opts.verifier }, states)
+    claimedRoot = grant.iss ?? ''
+    if (grant.valid) {
+      const record = states.recordAt(claimedRoot, nowMs)
+      if (!record || record.ts < nowMs - DAY) {
+        if (opts.requireState) Object.assign(grant, { valid: false, reason: record ? 'state-stale' : 'state-unavailable' })
+        else result.notices.push('revocation-unchecked')
       }
     }
+    // Two answers to "who signed" is an attack or a bug, never a choice for the verifier.
+    if (hasDelegation) grant.valid = false
+    if (grant.valid) signedFor(claimedRoot)
+    else refusal = 'invalid-grant'
   }
-  const applied = evaluateRevocations(revocations, delegationRoot, leaf)
+  if (hasDelegation) {
+    const d = isObject(wire.delegation) ? wire.delegation : {}
+    result.delegation = { legacy: true, valid: false, iat: text(d.iat), exp: text(d.exp) }
+    if (!hasGrant) {
+      claimedRoot = text(d.root)
+      if (opts.allowLegacyDelegation) {
+        result.notices.push('legacy-delegation')
+        if (await verifyDelegationAt(d, judgeTime, leaf)) {
+          result.delegation.valid = true
+          signedFor(claimedRoot)
+        }
+        const reason = states.stopped(claimedRoot, judgeMs, timeProven, leaf)
+        refusal = reason === 'revoked' ? timeProven ? 'revoked-at-timestamp' : 'revoked-without-timestamp' : reason
+      } else refusal = 'legacy-delegation-not-allowed'
+    }
+  }
+  if (!hasGrant && !hasDelegation) refusal = states.stopped(leaf, judgeMs, timeProven) as Exclude<ReturnType<StateStore['stopped']>, 'revoked'>
+  const applied = evaluateRevocations(revocations, claimedRoot, leaf)
   result.revocationNotices = applied.revocationNotices
   if (applied.revocation) {
     result.revocation = applied.revocation
-    if (result.time.timestamp.status !== 'verified') return invalid('revoked-without-timestamp')
+    if (!timeProven) return invalid('revoked-without-timestamp')
     if (judgeTime >= parseTime(applied.revocation.revokedAt)) return invalid('revoked-at-timestamp')
     result.revocation.beforeRevocation = true
   }
-  // An invalid delegation is refused too, not downgraded to a direct leaf signature (as in agreements).
-  if (opts.directOnly && result.delegation) return invalid('delegation-not-allowed')
+  // An invalid grant or delegation is refused too, not downgraded to a direct leaf signature (as in agreements).
+  if (opts.directOnly && (hasGrant || hasDelegation)) return invalid('delegation-not-allowed')
+  if (refusal) return invalid(refusal)
   if (opts.expect && opts.expect !== result.signer.id && opts.expect !== leaf) return invalid('expect-mismatch')
   if (signers !== undefined) {
     const match = matchSignerAt(signers, leaf, result.signer.root ?? '', SIGNATURE_TYPE, opts.signerName ?? '', judgeTime)

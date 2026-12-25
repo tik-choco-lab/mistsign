@@ -10,7 +10,7 @@ import { AgreementError, check } from './errors.js'
 import type { NoticeCode } from './errors.js'
 import { evaluateDecision } from './evaluate.js'
 import type { Tokens } from './evaluate.js'
-import { checkedHistory, checkExpectations, localRevocations, preparePolicy } from './policy.js'
+import { checkedHistory, checkExpectations, collectStates, localRevocations, preparePolicy } from './policy.js'
 import type { Policy } from './policy.js'
 import { parseProposal } from './proposal.js'
 import { contentId } from './schema.js'
@@ -94,6 +94,7 @@ export async function verifyAgreement(input: BundleInput, options: AgreementOpti
     const b = await inspectBundle(input)
     const byLeaf = indexRevocations([...b.revocations, ...await localRevocations(p)])
     const { proposal, agreementId, evidence } = b
+    const states = await collectStates(p, ordered(evidence.states).map(([, s]) => s))
     checkExpectations(proposal, agreementId, p)
     if (proposal.timePolicy === 'timestamp-required' || p.opts.requireTimestamp || (p.roots.length && evidence.timestamps.size)) {
       check(p.opts.timestampVerifier, 'timestamp-unsupported')
@@ -115,8 +116,8 @@ export async function verifyAgreement(input: BundleInput, options: AgreementOpti
     const decisions: DecisionResult[] = []
     const notices = new Set<NoticeCode>()
     for (const [id, d] of ordered(evidence.decisions)) {
-      const rev = evaluateRevocations(byLeaf.get(d.fromId) ?? [], d.delegation?.root ?? '', d.fromId)
-      const result = await evaluateDecision(proposal, id, d, tokens.get(id) ?? [], p, rev)
+      const rev = evaluateRevocations(byLeaf.get(d.fromId) ?? [], d.grant?.iss ?? d.delegation?.root ?? '', d.fromId)
+      const result = await evaluateDecision(proposal, id, d, tokens.get(id) ?? [], p, rev, states)
       decisions.push(result)
       for (const n of result.notices) notices.add(n)
     }

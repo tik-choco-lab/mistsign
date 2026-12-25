@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { issueToken, rootsBase64 } from './agreement-vector-tsa.mjs'
 
-const hash = x => createHash('sha256').update(x).digest('hex')
-const b64 = x => Buffer.from(x).toString('base64')
-const raw = JSON.stringify
-function stable(x, indent = null, level = 0) {
+export const hash = x => createHash('sha256').update(x).digest('hex')
+export const b64 = x => Buffer.from(x).toString('base64')
+export const raw = JSON.stringify
+export function stable(x, indent = null, level = 0) {
   if (x === null || typeof x !== 'object') return raw(x)
   const array = Array.isArray(x)
   const keys = Object.keys(x)
@@ -18,9 +18,9 @@ function stable(x, indent = null, level = 0) {
   const items = keys.map(k => (array ? '' : raw(k) + (indent === null ? ':' : ': ')) + stable(x[k], indent, level + 1))
   return (array ? '[' : '{') + (keys.length ? pad(level + 1) + items.join(',' + pad(level + 1)) + pad(level) : '') + (array ? ']' : '}')
 }
-const pretty = x => stable(x, 2) + '\n'
+export const pretty = x => stable(x, 2) + '\n'
 const id = x => 'sha256:' + hash(stable(x))
-function key(name) {
+export function key(name) {
   const seedLabel = 'mistsign-vector/' + name
   const priv = createPrivateKey({ key: Buffer.from('302e020100300506032b657004220420' + hash(seedLabel), 'hex'), type: 'pkcs8', format: 'der' })
   const pub = createPublicKey(priv).export({ format: 'der', type: 'spki' }).subarray(-32)
@@ -29,10 +29,10 @@ function key(name) {
   while (n) { s = alphabet[Number(n % 58n)] + s; n /= 58n }
   return { priv, did: 'did:key:z' + s, seedLabel }
 }
-const [a, b, c, d, e] = ['alice', 'bob', 'carol', 'device-1', 'device-2'].map(key)
+export const [a, b, c, d, e] = ['alice', 'bob', 'carol', 'device-1', 'device-2'].map(key)
 const P = 'mistsign:agreement', D = P + '-decision', B = P + '-bundle'
-const start = Date.UTC(2026, 11, 2), now = start + 86400_000, end = start + 8 * 86400_000
-const iso = ms => new Date(ms).toISOString()
+export const start = Date.UTC(2026, 11, 2), now = start + 86400_000, end = start + 8 * 86400_000
+export const iso = ms => new Date(ms).toISOString()
 const subject = { id: 'report', name: 'report.txt', size: 5, sha256: hash('hello'), mediaType: 'text/plain', inlineBase64: b64('hello') }
 const proposal = { type: P, v: 1, nonce: '00112233445566778899aabbccddeeff', purpose: 'mistsign:collaboration-approval',
   createdAt: iso(start), expiresAt: iso(end), proposer: a.did, subjects: [subject],
@@ -40,17 +40,30 @@ const proposal = { type: P, v: 1, nonce: '00112233445566778899aabbccddeeff', pur
   parties: [{ did: a.did, role: 'author', displayName: 'Alice' }, { did: b.did, role: 'reviewer', displayName: 'Bob' }],
   formation: { mode: 'all' }, timePolicy: 'self-declared-ok' }
 const signData = (key, x) => sign(null, Buffer.from(stable(x)), key.priv).toString('base64url')
-const signed = (k, x) => ({ ...x, signature: signData(k, x) })
+export const signed = (k, x) => ({ ...x, signature: signData(k, x) })
 function decision(p, k, choice = 'accept', ms = start + 60_000, extra = {}) {
-  return signed(k, { type: D, v: 1, agreementId: id(p), party: extra.delegation?.root ?? k.did, fromId: k.did,
+  return signed(k, { type: D, v: 1, agreementId: id(p), party: extra.grant?.iss ?? extra.delegation?.root ?? k.did, fromId: k.did,
     decision: choice, signedAt: iso(ms), ...extra })
 }
 const bundle = (p, decisions = [], extra = {}) => ({ type: B, v: 1, agreementId: id(p), proposal: p, decisions, ...extra })
 const without = (x, key) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== key))
-const del = (root, leaf, iat = start, exp = end) => {
+export const del = (root, leaf, iat = start, exp = end) => {
   const fields = { v: 1, root: root.did, leaf: leaf.did, iat: iso(iat), exp: iso(exp) }
   return { ...fields, sig: signData(root, fields) }
 }
+export const DAY = 86400_000
+const signRecord = (domain, root, x) => ({ ...x, sig: sign(null, Buffer.from(domain + '\n' + stable(x)), root.priv).toString('base64url') })
+// Protocol Grant v1 and state record v1 (protocol docs/plans/auth).
+export const grantOf = (root, leaf, more = {}) => signRecord('mist-grant/v1', root, { t: 'mist-grant', v: 1, id: '10'.repeat(16),
+  iss: root.did, aud: leaf.did, rel: 'device', use: 'agreement', act: ['accept'], res: '*', nbf: start, exp: start + DAY, par: null, ...more })
+export const stateOf = (root, devices, more = {}) => signRecord('mist-state/v1', root, { t: 'mist-state', v: 1, root: root.did, seq: 1,
+  ts: start, prev: null, next: null, pred: null,
+  devices: devices.map(k => ({ did: k.did, kind: 'native', added: start })).sort((x, y) => x.did < y.did ? -1 : 1),
+  revoked: { devices: [], grants: [] }, ...more })
+const record = stateOf(a, [d, e])
+// The decision signs the digest of the record, and the bundle carries the record itself.
+const via = (grant, state = record) => ({ grant, stateDigest: hash(stable(state)) })
+const states = { states: [record] }
 const revoke = (root, leaf, at) => signed(root, { type: 'tc-sign:revocation', v: 1, fromId: root.did,
   issuedAt: iso(end), revoked: [{ leaf: leaf.did, revokedAt: iso(at) }] })
 const extension = data => ({ 'com.example.data': { v: 1, data } })
@@ -132,12 +145,12 @@ export function generate() {
     ['critical-unknown-version', { extensions: { 'com.example.data': { v: 2, data: null } }, criticalExtensions: ['com.example.data'] }, 'unsupported-critical-extension'],
   ]) badProp(name, { ...proposal, ...patch }, code)
 
-  const g = del(a, d)
-  for (const [name, leaf, extra, choice] of [['direct-accept', a, {}, 'accept'], ['delegated-reject', d, { delegation: g }, 'reject'],
+  const g = del(a, d), grant = grantOf(a, d)
+  for (const [name, leaf, extra, choice] of [['direct-accept', a, {}, 'accept'], ['delegated-reject', d, via(grant), 'reject'],
     ['direct-withdraw', b, { comment: 'withdraw\nnow', extensions: extension(data) }, 'withdraw']]) {
     const wire = decision(proposal, leaf, choice, start + 60000, extra)
     add(name, { mode: 'decision', proposal: ptext, seedLabel: leaf.seedLabel, signedAtMs: start + 60000, party: wire.party,
-      decision: choice, ...extra }, { valid: true, payload: stable(without(wire, 'signature')), signatureDocument: pretty(wire),
+      decision: choice, ...without(extra, 'stateDigest'), ...(extra.grant && { state: raw(record) }) }, { valid: true, payload: stable(without(wire, 'signature')), signatureDocument: pretty(wire),
       decisionId: id(wire), timestampDigestHex: id(wire).slice(7), party: wire.party, leaf: leaf.did })
   }
   for (const [name, doc, code] of [
@@ -153,6 +166,11 @@ export function generate() {
     ['decision-no-signature', without(alice, 'signature'), 'missing-signature'],
     ['decision-extra-delegation-field', decision(proposal, d, 'accept', start, { delegation: { ...g, extra: 1 } }), 'invalid-format'],
     ['decision-leaf-binding', decision(proposal, e, 'accept', start, { delegation: g }), 'party-mismatch'],
+    ['decision-grant-binding', decision(proposal, e, 'accept', start, via(grant)), 'party-mismatch'],
+    ['decision-grant-without-state', decision(proposal, d, 'accept', start, { grant }), 'invalid-format'],
+    ['decision-state-without-grant', decision(proposal, a, 'accept', start, { stateDigest: hash(stable(record)) }), 'invalid-format'],
+    ['decision-grant-and-delegation', decision(proposal, d, 'accept', start, { ...via(grant), delegation: g }), 'invalid-format'],
+    ['decision-oversized-grant', decision(proposal, d, 'accept', start, via({ ...grant, res: 'x'.repeat(8192) })), 'resource-limit'],
     ['decision-critical', decision(proposal, a, 'accept', start, { extensions: extension(null), criticalExtensions: ['com.example.data'] }), 'unsupported-critical-extension'],
   ]) add(name, { mode: 'decision', proposal: ptext, decisionDocument: raw(doc), nowMs: now }, { valid: false, errorCode: code })
   add('signer-returns-other-key', { mode: 'decision', proposal: ptext, seedLabel: a.seedLabel, signerSeedLabel: b.seedLabel,
@@ -172,9 +190,9 @@ export function generate() {
   verifyCase('all-pending', bundle(proposal, [alice]), 'pending', { ...accepted(1), missingRequirements: 1 })
   fail('bundle-party-tamper', { ...main, proposal: { ...proposal, parties: three.parties } }, 'agreement-id-mismatch')
   fail('bundle-substitution-new-id', bundle(three, [alice]), 'decision-agreement-mismatch')
-  const device1 = decision(proposal, d, 'accept', start, { delegation: g })
-  const device2 = decision(proposal, e, 'accept', start, { delegation: del(a, e) })
-  verifyCase('root-two-leaves-retransmitted', bundle(proposal, [device2, device1, alice, device1, alice]), 'pending',
+  const device1 = decision(proposal, d, 'accept', start, via(grant))
+  const device2 = decision(proposal, e, 'accept', start, via(grantOf(a, e)))
+  verifyCase('root-two-leaves-retransmitted', bundle(proposal, [device2, device1, alice, device1, alice], states), 'pending',
     { ...accepted(1), ...results(outcome(alice), outcome(device1), outcome(device2)) })
   for (const [name, p, votes, status, n] of [
     ['threshold-at-minimum', three, [[a], [b], [c, 'reject']], 'formed', 2],
@@ -193,30 +211,78 @@ export function generate() {
       { counts: { accepted: 1, negative: 1 }, parties: [{ did: a.did, conflict: true, negatives: ['reject', 'withdraw'] }, { did: b.did }] })
   }
   const revoked = revoke(a, d, start + 90_000)
-  const neg = decision(proposal, d, 'withdraw', start, { delegation: g })
-  verifyCase('revoked-negative-recomputed', bundle(proposal, [neg, alice, bob], { revocations: [revoked] }), 'formed',
+  const neg = decision(proposal, d, 'withdraw', start, via(grant))
+  verifyCase('revoked-negative-recomputed', bundle(proposal, [neg, alice, bob], { revocations: [revoked], ...states }), 'formed',
     results(outcome(neg, ['revoked-without-timestamp']), outcome(alice), outcome(bob)))
-  for (const [name, dd, ms, excludes] of [
-    ['iat-minus-skew', g, start - 300_000, []], ['iat-minus-skew-outside', g, start - 300_001, ['invalid-delegation']],
-    ['exp-plus-skew', del(a, d, start, start + 1000), start + 301000, []],
-    ['exp-plus-skew-outside', del(a, d, start, start + 1000), start + 301001, ['invalid-delegation']],
-    ['duration-400-days', del(a, d, start, start + 400 * 86400_000), start, []],
-    ['duration-over-400-days', del(a, d, start, start + 400 * 86400_000 + 1), start, ['invalid-delegation']],
-    ['bad-root-signature', { ...g, sig: bob.signature }, start, ['invalid-delegation']],
-    ['invalid-delegation-no-direct-fallback', del(a, a), start, ['invalid-delegation']],
-  ]) {
-    const vote = decision(one, dd.leaf === a.did ? a : d, 'accept', ms, { delegation: dd })
-    verifyCase(name, bundle(one, [vote]), excludes.length ? 'pending' : 'formed', results(outcome(vote, excludes)))
+  // A legacy delegation never counts, valid or not, and never falls back to the leaf itself.
+  for (const [name, delegation] of [['legacy-delegation', g], ['legacy-delegation-bad-signature', { ...g, sig: bob.signature }]]) {
+    const vote = decision(one, d, 'accept', start, { delegation })
+    verifyCase(name, bundle(one, [vote], states), 'pending', results(outcome(vote, ['legacy-delegation'], { delegation: { root: a.did, valid: false } })))
   }
-  const invalidDel = decision(one, d, 'accept', start, { delegation: { ...g, sig: bob.signature } })
-  verifyCase('invalid-delegation-still-revoked', bundle(one, [invalidDel], { revocations: [revoked] }), 'pending',
-    results(outcome(invalidDel, ['invalid-delegation', 'revoked-without-timestamp'])))
-  verifyCase('revoked-by-other-root', bundle(one, [decision(one, d, 'accept', start, { delegation: g })], { revocations: [revoke(b, d, start)] }),
+  const legacyVote = decision(one, d, 'accept', start, { delegation: g })
+  verifyCase('legacy-delegation-still-revoked', bundle(one, [legacyVote], { revocations: [revoked] }), 'pending',
+    results(outcome(legacyVote, ['legacy-delegation', 'revoked-without-timestamp'])))
+  fail('legacy-delegation-cannot-be-allowed', main, 'invalid-policy', 'error', { allowLegacyDelegation: true })
+  const follow = (previous, seq, ts, devices, more = {}) => stateOf(a, devices, { seq, ts, prev: hash(stable(previous)), ...more })
+  // Issued more than the 5-minute skew after the decision, so that the earlier record is the one in force.
+  const next = follow(record, 2, start + 600_000, [e], { revoked: { devices: [{ did: d.did, at: start + 60_000 }], grants: [] } })
+  const heir = key('alice-next'), promised = stateOf(a, [d], { next: hash(heir.did) })
+  const inherited = stateOf(heir, [], { pred: { root: a.did, at: start + 60_000 } })
+  // The newest record is fine in both cases below, but the decision signed the older one.
+  const renewed = follow(record, 2, start + DAY, [d, e])
+  const withoutDevice = stateOf(a, [e]), added = follow(withoutDevice, 2, start + 600_000, [d, e])
+  for (const [name, dd, ms, reason, held = [record], signedState = record, policy = {}] of [
+    ['grant-accept', grant, start, null],
+    ['grant-for-this-agreement', grantOf(a, d, { res: id(one) }), start, null],
+    ['grant-for-other-agreement', grantOf(a, d, { res: id(proposal) }), start, 'resource'],
+    ['grant-for-chat', grantOf(a, d, { use: 'chat', act: ['post'], exp: start + 14 * DAY }), start, 'purpose'],
+    ['grant-for-file-sign', grantOf(a, d, { use: 'file-sign', act: ['sign'] }), start, 'purpose'],
+    ['grant-nbf-minus-skew', grant, start - 120_000, null], ['grant-nbf-minus-skew-outside', grant, start - 120_001, 'time'],
+    ['grant-last-millisecond', grant, start + DAY - 1, null], ['grant-expired', grant, start + DAY, 'time'],
+    ['grant-over-24-hours', grantOf(a, d, { exp: start + DAY + 1 }), start, 'lifetime'],
+    ['grant-bad-signature', { ...grant, sig: bob.signature }, start, 'signature'],
+    ['grant-unknown-field', grantOf(a, d, { note: 'x' }), start, 'schema'],
+    ['grant-with-usage-limit', grantOf(a, d, { lim: { period: 'day', max_requests: 1 } }), start, 'limit'],
+    ['grant-with-parent', grantOf(a, d, { par: grantOf(b, a) }), start, 'rel'],
+    ['grant-guest', grantOf(a, d, { rel: 'guest' }), start, 'rel'],
+    ['grant-other-verifier', grantOf(a, d, { to: [b.did] }), start, 'verifier'],
+    ['grant-named-verifier', grantOf(a, d, { to: [b.did] }), start, null, [record], record, { verifier: b.did }],
+    ['grant-state-missing', grant, start, 'state-unavailable', []],
+    ['grant-signed-state-missing', grant, start, 'state-unavailable', [record], next],
+    ['grant-state-too-old', grantOf(a, d, { nbf: start + DAY, exp: start + 2 * DAY }), start + DAY + 1, 'state-stale'],
+    ['grant-state-from-later', grant, start, 'state-unavailable', [stateOf(a, [d], { ts: start + 300_001 })], stateOf(a, [d], { ts: start + 300_001 })],
+    ['grant-device-unlisted', grant, start, 'device-unlisted', [stateOf(a, [e])], stateOf(a, [e])],
+    ['grant-state-conflict', grant, start, 'state-conflict', [record, stateOf(a, [d])]],
+    ['grant-revoked-device', grant, start, 'revoked', [record, next]],
+    ['grant-revoked-id', grant, start, 'revoked', [stateOf(a, [d], { revoked: { devices: [], grants: [{ id: grant.id, at: start }] } })]],
+    // Only parties' records belong in a bundle, so the verifier supplies the successor's.
+    ['grant-root-replaced', grant, start, 'revoked', [promised], promised, { states: [raw(inherited)] }],
+    ['grant-signed-state-too-old', grantOf(a, d, { nbf: start + DAY, exp: start + 2 * DAY }), start + DAY + 1, 'state-stale', [record, renewed]],
+    ['grant-signed-state-without-device', grant, start + 600_000, 'device-unlisted', [withoutDevice, added], withoutDevice],
+  ]) {
+    const vote = decision(one, d, 'accept', ms, via(dd, signedState))
+    verifyCase(name, bundle(one, [vote], held.length ? { states: held } : {}), reason ? 'pending' : 'formed',
+      results(outcome(vote, reason ? ['invalid-grant'] : [],
+        { grant: { valid: !reason, iss: a.did, ...(reason && { reason }) } })), policy)
+  }
+  const directVote = decision(one, a, 'accept', start)
+  verifyCase('direct-state-conflict', bundle(one, [directVote], { states: [record, stateOf(a, [d])] }), 'pending',
+    results(outcome(directVote, ['signer-stopped'])))
+  verifyCase('direct-root-replaced', bundle(one, [directVote], { states: [promised] }), 'pending',
+    results(outcome(directVote, ['signer-stopped'])), { states: [raw(inherited)] })
+  verifyCase('direct-unproven-successor', bundle(one, [directVote], states), 'formed', accepted(1), { states: [raw(inherited)] })
+  const viaGrant = decision(one, d, 'accept', start, via(grant))
+  verifyCase('state-from-verifier', bundle(one, [viaGrant]), 'formed', accepted(1), { states: [raw(record)] })
+  fail('bundle-bad-state', { ...main, states: [{ ...record, sig: bob.signature }] }, 'invalid-state')
+  fail('bundle-state-from-future', { ...main, states: [stateOf(a, [d], { ts: now + 300_001 })] }, 'invalid-state')
+  fail('bundle-state-of-stranger', { ...main, states: [stateOf(c, [e])] }, 'attachment-target-mismatch')
+  fail('local-bad-state', main, 'invalid-state', 'error', { states: ['{}'] })
+  verifyCase('revoked-by-other-root', bundle(one, [viaGrant], { revocations: [revoke(b, d, start)], ...states }),
     'formed', { notices: ['identity-unchecked', 'revocation-reported-by-other-root', 'self-declared-time'] })
   fail('bundle-bad-revocation', { ...main, revocations: [{ ...revoked, signature: bob.signature }] }, 'invalid-revocation')
   fail('local-bad-revocation', main, 'invalid-revocation', 'error', { revocations: ['{}'] })
-  const delegated = decision(one, d, 'accept', start, { delegation: g })
-  const single = bundle(one, [delegated])
+  const delegated = viaGrant
+  const single = bundle(one, [delegated], states)
   verifyCase('direct-only', single, 'pending', results(outcome(delegated, ['delegation-not-allowed'])), { directOnly: true })
   for (const [name, line, reason] of [
     ['signer-legacy-types', 'Local root ', 'signer-type-mismatch'],
@@ -279,18 +345,19 @@ export function generate() {
   const requiredBundle = bundle(required, [requiredVote])
   const trusted = { timestampCapability: 'rfc3161', rootsBase64 }
   const tokenHash = token => hash(Buffer.from(token.tokenBase64, 'base64'))
-  // Expect the actual selected instant and DER digest, not just a verified flag.
-  const verifiedTime = (token, at, rejected = []) => ({
+  // Expect the actual selected instant, not just a verified flag. The digest of the selected token follows
+  // from the bundle, so it is left out here and src/agreement/vectors.test.ts names the token instead.
+  const verifiedTime = (at, rejected = []) => ({
     source: 'timestamp', status: 'verified', at: at.replace(/(\.\d*?)0+Z$/, '$1Z').replace('.Z', 'Z'),
-    tokenDigest: tokenHash(token), rejectedTokens: rejected.map(tokenHash).sort(),
+    rejectedTokens: rejected.map(tokenHash).sort(),
   })
   const selfDeclared = (vote, status = 'none') => ({
     source: 'self-declared', status, at: vote.signedAt, rejectedTokens: [],
   })
-  const stampCase = (name, vote, tokens, evalMs, status, excluded, at, rest = {}, more = {}, selected = tokens[0], rejected = []) => {
+  const stampCase = (name, vote, tokens, evalMs, status, excluded, at, rest = {}, more = {}, rejected = []) => {
     const time = at === undefined
       ? { source: 'none', status: 'invalid', rejectedTokens: [...new Set(tokens.map(tokenHash))].sort() }
-      : verifiedTime(selected, at, rejected)
+      : verifiedTime(at, rejected)
     verifyCase(name, bundle(one, [vote], { timestamps: tokens, ...more }), status,
       { ...results(outcome(vote, excluded, { time, ...rest })), timeAssurance: excluded.length ? 'none' : 'timestamp' },
       { ...trusted, nowMs: evalMs })
@@ -309,12 +376,16 @@ export function generate() {
   stampCase('tsa-malformed', late, [broken], end, 'pending', ['timestamp-invalid'])
   stampCase('tsa-imprint-replayed', late, [stamp(late, iso(end), alice)], end, 'pending', ['timestamp-invalid'])
   stampCase('tsa-select-earliest-good', late, [stamp(late, iso(end + 1)), broken, atEnd, atEnd], end + 1, 'formed', [], iso(end),
-    { notices: ['identity-unchecked', 'timestamp-token-rejected'] }, {}, atEnd, [broken])
+    { notices: ['identity-unchecked', 'timestamp-token-rejected'] }, {}, [broken])
   const R = start + 90000
   for (const [name, at, excluded] of [['revoked-at-tsa-equal', iso(R), ['revoked-at-or-after']],
     ['revoked-at-tsa-before', iso(R - 1).replace('999Z', '999999999Z'), []]]) {
     stampCase(name, delegated, [stamp(delegated, at)], now, excluded.length ? 'pending' : 'formed', excluded, at,
-      { revocation: { revokedAt: iso(R), beforeRevocation: !excluded.length } }, { revocations: [revoke(a, d, R + 1000), revoked] })
+      { revocation: { revokedAt: iso(R), beforeRevocation: !excluded.length } }, { revocations: [revoke(a, d, R + 1000), revoked], ...states })
+  }
+  for (const [name, at, reason] of [['grant-proven-before-revocation', start + 59_999], ['grant-proven-at-revocation', start + 60_000, 'revoked']]) {
+    stampCase(name, delegated, [stamp(delegated, iso(at))], now, reason ? 'pending' : 'formed', reason ? ['invalid-grant'] : [], iso(at),
+      { grant: { valid: !reason, iss: a.did, ...(reason && { reason }) } }, { states: [record, next] })
   }
   verifyCase('tsa-no-trusted-roots', bundle(one, [late], { timestamps: [atEnd] }), 'formed', results(outcome(late, [], { time: selfDeclared(late, 'unverified') })), { nowMs: end })
   fail('tsa-unsupported-with-roots', bundle(one, [late], { timestamps: [atEnd] }), 'timestamp-unsupported', 'error', { rootsBase64, timestampCapability: 'unsupported' })
@@ -325,7 +396,7 @@ export function generate() {
   fail('tsa-attachment-target-absent', { ...main, timestamps: [atEnd] }, 'attachment-target-mismatch')
   const validT = stamp(requiredVote, iso(start + 60_000))
   verifyCase('proposal-requires-verified-time', { ...requiredBundle, timestamps: [validT] }, 'formed',
-    { timeAssurance: 'timestamp', ...results(outcome(requiredVote, [], { time: verifiedTime(validT, iso(start + 60_000)) })) },
+    { timeAssurance: 'timestamp', ...results(outcome(requiredVote, [], { time: verifiedTime(iso(start + 60_000)) })) },
     { rootsBase64, requireTimestamp: false })
   verifyCase('local-timestamp-required-no-roots', bundle(one, [late], { timestamps: [atEnd] }), 'pending',
     results(outcome(late, ['timestamp-required'], { time: selfDeclared(late, 'unverified') })),
@@ -334,7 +405,7 @@ export function generate() {
     { revocation: { revokedAt: iso(start) } })), { revocations: [raw(revoked), raw(revoke(a, d, start))] })
   fail('claimed-self-reference', { ...main, proposal: { ...proposal, supersedes: main.agreementId } }, 'agreement-id-mismatch')
   const deadlineToken = stamp(device1, iso(start))
-  const fullAux = { timestamps: [deadlineToken], contents: [attachment], revocations: [revoked], proofs: [proof] }
+  const fullAux = { timestamps: [deadlineToken], contents: [attachment], revocations: [revoked], proofs: [proof], ...states }
   const fullBranch = bundle(proposal, [device1, alice], fullAux)
   const fullMerged = bundle(proposal, [device1, alice, bob].sort((x, y) => id(x) < id(y) ? -1 : 1), fullAux)
   add('merge-all-attachments', { mode: 'merge', bundles: [raw(main), raw(fullBranch), raw(fullBranch)], nowMs: now },

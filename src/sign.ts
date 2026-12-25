@@ -7,8 +7,10 @@ import { canonicalJson, isObject, MAX_SIGNATURE_SIZE, parseStrictJson, prettyJso
 import type { JsonInput } from './json.js'
 import { formatTime, nowInstant, parseTime } from './time.js'
 import type { TimeInput } from './time.js'
-import { delegationFields, verifyDelegationAt } from './trust/delegation.js'
 import type { DelegationV1 } from './trust/delegation.js'
+import { evaluateGrant, parseGrant } from './trust/grant.js'
+import type { GrantV1 } from './trust/grant.js'
+import { StateStore } from './trust/state.js'
 import { signWire, verifyWire } from './wire.js'
 import type { DidSigner } from './wire.js'
 
@@ -25,6 +27,9 @@ export interface SignatureV1 {
   file: SignatureFileInfo
   signedAt: string
   comment?: string
+  /** The signer's `file-sign` grant, when it signs as another DID. */
+  grant?: GrantV1
+  /** Legacy; read only on request (`allowLegacyDelegation`) and never issued. */
   delegation?: DelegationV1
   signature: string
 }
@@ -33,7 +38,10 @@ export interface SignOptions {
   name?: string
   signedAt?: TimeInput
   comment?: string
-  delegation?: DelegationV1
+  /** `file-sign` grant issued to the signer; the signature then counts as its issuer's. */
+  grant?: GrantV1
+  /** No longer issued: verifiers reject `DelegationV1`. Passing one throws `legacy-delegation-not-allowed`. */
+  delegation?: never
   progress?: ProgressCallback
 }
 
@@ -46,15 +54,18 @@ export async function signFile(input: FileInput, signer: DidSigner, options: Sig
   const at = nowInstant(options.signedAt)
   // Snapshot the signed fields before waiting for file I/O or an external signer.
   const comment = options.comment
-  let delegation: DelegationV1 | undefined
-  if (options.delegation !== undefined) {
-    delegation = delegationFields(options.delegation)
-    if (!await verifyDelegationAt(delegation, at, did)) throw new MistsignError('invalid-delegation')
+  if (options.delegation !== undefined) throw new MistsignError('legacy-delegation-not-allowed')
+  let grant: GrantV1 | undefined
+  if (options.grant !== undefined) {
+    grant = parseGrant(options.grant)
+    const { valid, reason } = await evaluateGrant(grant,
+      { use: 'file-sign', res: '*', at, timeProven: false, holder: did, verifier: grant.to?.[0] }, new StateStore())
+    if (!valid) throw new MistsignError('invalid-grant', { cause: reason })
   }
   const file = { name: basename(name), ...await hashContent(input, Number.MAX_SAFE_INTEGER, options.progress) }
   const wire: Record<string, unknown> = { type: SIGNATURE_TYPE, v: 1, fromId: did, file, signedAt: formatTime(at) }
   if (comment !== undefined) wire.comment = comment
-  if (delegation !== undefined) wire.delegation = delegation
+  if (grant !== undefined) wire.grant = grant
   wire.signature = await signWire(wire, signer)
   const data = utf8.encode(prettyJson(wire))
   if (data.length > MAX_SIGNATURE_SIZE) throw new MistsignError('document-too-large')

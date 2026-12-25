@@ -1,10 +1,12 @@
 import { isEd25519DidKey } from '../didKey.js'
 import type { JsonInput } from '../json.js'
-import { nowInstant, formatTime } from '../time.js'
+import { formatTime, nowInstant } from '../time.js'
 import { verifyTimestamp } from '../timestamp/index.js'
 import { parseRoots } from '../timestamp/x509.js'
 import { parseRevocation } from '../trust/revocation.js'
 import { parseAllowedSigners } from '../trust/signers.js'
+import { loadStates } from '../trust/state.js'
+import type { StateStore, StateV1 } from '../trust/state.js'
 import { AgreementError, check } from './errors.js'
 import { parseProposal } from './proposal.js'
 import { contentId, id, label, namespaced, timestamp } from './schema.js'
@@ -19,7 +21,7 @@ const plain = (v: unknown) => v !== null && typeof v === 'object' &&
 export function preparePolicy(options: AgreementOptions) {
   const opts = { ...options }
   const keys = ['now', 'expectedAgreementId', 'previousProposals', 'expectedParties', 'allowedPurposes', 'requireTimestamp', 'timestampVerifier',
-    'tsaRoots', 'signers', 'revocations', 'directOnly', 'requireContent', 'contents']
+    'tsaRoots', 'signers', 'revocations', 'states', 'verifier', 'directOnly', 'requireContent', 'contents']
   check(plain(options) && Object.keys(options).every(k => keys.includes(k)), 'invalid-policy')
   for (const v of [opts.requireTimestamp, opts.requireContent, opts.directOnly]) {
     check(v === undefined || typeof v === 'boolean', 'invalid-policy')
@@ -51,6 +53,9 @@ export function preparePolicy(options: AgreementOptions) {
   const signers = opts.signers === undefined ? undefined : parseAllowedSigners(opts.signers)
   check(opts.revocations === undefined || Array.isArray(opts.revocations) && opts.revocations.every(jsonInput), 'invalid-policy')
   const revocations = (opts.revocations ?? []).map(copy)
+  check(opts.states === undefined || Array.isArray(opts.states) && opts.states.every(s => jsonInput(s) || plain(s)), 'invalid-policy')
+  const states = (opts.states ?? []).map(s => jsonInput(s) ? copy(s) : structuredClone(s))
+  check(opts.verifier === undefined || isEd25519DidKey(opts.verifier), 'invalid-policy')
   check(opts.contents === undefined || plain(opts.contents), 'invalid-policy')
   const contents = new Map(Object.entries(opts.contents ?? {}))
   const previous = new Map<string, Proposal>()
@@ -61,7 +66,7 @@ export function preparePolicy(options: AgreementOptions) {
     check(contentId(doc) === key, 'invalid-policy')
     previous.set(key, doc)
   }
-  return { opts, now, nowMs, roots, signers, contents, revocations, previous }
+  return { opts, now, nowMs, roots, signers, contents, revocations, states, previous }
 }
 export type Policy = ReturnType<typeof preparePolicy>
 
@@ -84,6 +89,12 @@ export async function localRevocations(policy: Policy) {
     for (const input of policy.revocations) docs.push(await parseRevocation(input))
   } catch { throw new AgreementError('invalid-revocation', 'error') }
   return docs
+}
+export async function collectStates(policy: Policy, bundled: readonly StateV1[]) {
+  const load = async (inputs: Parameters<typeof loadStates>[0], status: 'error' | 'invalid', store?: StateStore) => {
+    try { return await loadStates(inputs, policy.nowMs, store) } catch { throw new AgreementError('invalid-state', status) }
+  }
+  return load(bundled, 'invalid', await load(policy.states, 'error'))
 }
 export function checkExpectations(proposal: Proposal, agreementId: string, p: Policy) {
   const { expectedAgreementId, expectedParties, allowedPurposes } = p.opts

@@ -15,7 +15,7 @@ so pick by where the code runs, not by features.
 | --- | --- |
 | Browser or Node.js 22+ code | `npm install @tik-choco/mistsign` |
 | Shell, CI, or an agent acting without writing code | `go install github.com/tik-choco/tc-sign/cmd/mistsign@latest` (Go 1.26+) |
-| A person's long-lived identity (root DID) that delegates to signing keys | MISTL (`mistl key delegate`) or mistseed; see [docs/INTEGRATION.md](../../docs/INTEGRATION.md) |
+| A person's long-lived identity (root DID) that issues grants to signing keys | MISTL (`mistl key link-mistsign`, `mistl key delegate --use file-sign`) or mistseed; see [docs/INTEGRATION.md](../../docs/INTEGRATION.md) |
 
 The library never stores private keys. The host passes a `DidSigner`:
 `{ did: 'did:key:z6Mk...', sign(bytes): Promise<Uint8Array> }` with Ed25519. mistseed's signer
@@ -46,13 +46,19 @@ export async function signAndCheck(file: File, signer: DidSigner, expectedDid: s
 - `expectedDid` must reach the verifier through a trusted channel, not from the signature file.
 - Treat only `status === 'verified'` as success. `signer-unconfirmed` means the bytes match but no
   `expect` or allowed-signers list confirmed who signed; it still has `exitCode` 0.
-- To sign as a person's root DID, pass the `DelegationV1` they issued to your key:
-  `signFile(file, leaf, { delegation })`, and verify with `expect` set to the root DID.
+- To sign as a person's root DID, pass the grant they issued to your key for `file-sign`:
+  `signFile(file, leaf, { grant })`, and verify with `expect` set to the root DID. A grant for another
+  purpose, such as `chat`, is `invalid-grant`; ask for the right one, do not work around it.
 - Allowed-signers files, revocation documents and timestamps are verifier options:
   `options.signers`, `options.revocations`, `options.timestamp` with `options.tsaRoots`, and
   `options.requireTimestamp`. Helpers are in `@tik-choco/mistsign/trust` and `/timestamp`.
-- A delegation does not say what it was issued for. When only the person's own key may sign, set
-  `options.directOnly: true`; any signature with a delegation attached is then `invalid`.
+- Pass the root's signed state records as `options.states` so that revoked devices and grants are
+  rejected. The notice `revocation-unchecked` means no record from the last 24 hours was supplied;
+  `options.requireState: true` rejects such signatures.
+- When only the person's own key may sign, set `options.directOnly: true`; any signature with a grant
+  or delegation attached is then `invalid`.
+- Set `options.allowLegacyDelegation: true` only to check files signed before grants existed, and show
+  the user the `legacy-delegation` notice. Never set it to make a new signature pass.
 
 ## 3. Agreements (M-of-N approval)
 
@@ -71,7 +77,10 @@ const result = await verifyAgreement(await createBundle(proposal, decisions), { 
 ```
 
 Each party signs its own decision with its own signer; exchange the proposal, decisions and bundle
-as JSON by any channel. The full rules are in [docs/AGREEMENT.md](../../docs/AGREEMENT.md).
+as JSON by any channel. A device decides for a party with
+`signDecision(proposal, 'accept', device, { grant, state })`, where `grant` is the party's `agreement`
+grant and `state` its current state record, and the bundle carries it:
+`createBundle(proposal, decisions, { states: [state] })`. The full rules are in [docs/AGREEMENT.md](../../docs/AGREEMENT.md).
 
 ## 4. CLI without a UI
 

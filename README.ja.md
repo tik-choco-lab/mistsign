@@ -47,14 +47,13 @@ AI コーディングエージェントには [llms.txt](llms.txt) を読ませ�
 ## CLI と MISTL
 
 同じ `.tcsig` 署名は `mistsign` CLI でも作成・検証できる。本人の DID は
-[MISTL](https://github.com/tik-choco/mistl) が担い、MISTL の root DID から mistsign の鍵へ委任すると、
+[MISTL](https://github.com/tik-choco/mistl) が担い、MISTL の root DID が mistsign の鍵に用途 `file-sign` の Grant を渡すと、
 その署名は MISTL の本人の署名として扱われる。
 
 ```sh
 go install github.com/tik-choco/tc-sign/cmd/mistsign@latest
 mistsign key generate
-mistl key delegate --leaf "$(mistsign key did)" > link.json
-mistsign key link link.json
+mistl key link-mistsign                                  # file-sign の Grant（既定 7 日）
 mistsign report.pdf                                      # → report.pdf.tcsig
 mistsign verify --expect <mistl key did の DID> report.pdf
 ```
@@ -91,23 +90,43 @@ Ed25519 公開鍵の位数が小さい、または符号化が正規でない `d
 `verify` は機械可読の `status`（`verified`、`signer-unconfirmed`、`invalid`、`error`）、
 `exitCode`（0、2、1）と詳細な `result`（または入力エラーの `diagnostic`）を返す。
 `expect` も署名者一覧もなければ、有効な署名でも `signer-unconfirmed` となる。
-署名者一覧・委任・失効の判定は `@tik-choco/mistsign/trust` でも利用できる。
+署名者一覧・Grant・状態記録・失効の判定は `@tik-choco/mistsign/trust` でも利用できる。
 
 対応環境は Web Crypto Ed25519 を備えたブラウザと Node.js 22 以上。
 
 RFC 3161 の時刻証明を検証するには、DER 形式のトークンを `options.timestamp`、時刻認証局
 （TSA）の信頼ルート証明書を `options.tsaRoots` として `verify` に渡す。CMS の署名、ESS 属性、
-X.509 の証明書チェーンを検証し、確認できた `genTime` を委任・失効・署名者一覧の判定時刻に使う。
+X.509 の証明書チェーンを検証し、確認できた `genTime` を Grant・失効・署名者一覧の判定時刻に使う。
 指定した信頼ルートでトークンを検証できなければ、`verify` は `invalid` を返す。
 既定では、トークンか信頼ルートを省略すると自己申告の署名時刻を使う。検証済みの時刻証明を必須にするには
 `requireTimestamp: true` を指定する。
 
-委任には用途の指定がないため、有効な委任を持つ鍵の署名は、既定では root の署名として扱う。
-本人の鍵による署名だけを認めるには `directOnly: true` を指定する。委任が付いた署名は、委任が有効でも無効でも
-`invalid`（`delegation-not-allowed`）になる。
+### 別の DID として署名する
+
+端末の鍵は、本人の root が用途 `file-sign` で発行した [Grant](https://github.com/tik-choco-lab/protocol) を添えると、
+root DID として署名できる。
+
+```ts
+const signature = await signFile(file, deviceSigner, { grant })
+const outcome = await verify({ signature, content: file, options: { expect: rootDid, states } })
+```
+
+- `chat` など別の用途の Grant では `invalid`（`invalid-grant`）になる。落ちた検査は `result.grant.reason` に入る。
+  無効な Grant を無視して、端末自身の DID の署名として扱うことはない。
+- `states` には、失効した端末と Grant を載せた root の署名付き状態記録を渡す。24 時間以内の記録がなくても署名は有効だが、
+  `revocation-unchecked` の注意が付く。`requireState: true` を指定すると拒否する（`invalid-grant`。`reason` は `state-unavailable` か `state-stale`）。
+- 期限の切れた Grant も、期限前の日時の署名には有効で、その日時は署名者の自己申告である。
+  期限切れの鍵の漏えいまで防ぐには `requireTimestamp: true` を使う。
+- `directOnly: true` を指定すると、本人の鍵による署名だけを認める（`delegation-not-allowed`）。
+
+以前の `DelegationV1` には用途の指定がない。これが付いた署名は `invalid`（`legacy-delegation-not-allowed`）になり、
+`signFile` も新しく作らない。Grant 以前に署名したファイルを確かめるときだけ `allowLegacyDelegation: true` を指定する。
+結果には `legacy-delegation` の注意が付く。
 
 合意 API では `mistsign:agreement` v1 の提案を作成し、承認・拒否・撤回の意思表示に署名できる。
 意思表示と関連する証拠を束ね、`verifyAgreement` で提案の成立条件を満たすか判定する。
+端末が当事者として意思表示するには、用途 `agreement` の Grant（最長 24 時間）と当事者の状態記録が要る。
+旧形式の委任は算入せず、認める設定もない。
 詳細は [合意の仕様](docs/AGREEMENT.md) を参照。
 
 ## API
@@ -117,7 +136,7 @@ X.509 の証明書チェーンを検証し、確認できた `genTime` を委任
 | サブパス | 役割 |
 | --- | --- |
 | `.` | 署名・検証、Ed25519 の `did:key`、正規化 JSON |
-| `./trust` | 委任・失効・署名者一覧 |
+| `./trust` | Grant・状態記録・失効・署名者一覧と、旧形式の委任 |
 | `./agreement` | 提案、意思表示への署名、証拠の取りまとめ、成立判定 |
 | `./transport` | 署名の依頼・回収（予定、エントリのみ） |
 | `./timestamp` | RFC 3161 の時刻証明の検証 |

@@ -26,6 +26,7 @@ const file = (name: string, body: string) => { const path = join(dir, name); wri
 const original = file(data.content.name, data.content.text)
 const altered = file('altered.txt', 'hello interoP\n')
 
+const LEGACY = '--allow-legacy-delegation'
 const run = (cli: string, sig: string, target: string, expectDid: string, ...extra: string[]) =>
   spawnSync(cli, ['verify', '--sig', sig, '--expect', expectDid, ...extra, target], { encoding: 'utf8' }).status
 
@@ -40,18 +41,20 @@ describe.each(clis)('%s CLI verify', (name, cli) => {
       : 'Point MISTSIGN_CLI at the mistsign CLI from tik-choco/tc-sign.')).toBe(0)
   })
 
-  it.each(Object.entries(data.signatures))('accepts %s as the MISTL root and rejects altered content', (id, sig) => {
+  // The recorded signatures carry the legacy DelegationV1; a CLI without this flag predates grants.
+  it.each(Object.entries(data.signatures))('accepts %s as the MISTL root only on request and rejects altered content', (id, sig) => {
     const path = file(`${name}-${id}.tcsig`, sig.tcsig)
-    expect(run(cli, path, original, ROOT)).toBe(0)
-    expect(run(cli, path, altered, ROOT)).toBe(2)
+    expect(run(cli, path, original, ROOT)).toBe(2)
+    expect(run(cli, path, original, ROOT, LEGACY)).toBe(0)
+    expect(run(cli, path, altered, ROOT, LEGACY)).toBe(2)
   })
 
   it('rejects a leaf revoked by the MISTL root and ignores other issuers', async () => {
     const sig = file(`${name}-revoked.tcsig`, data.signatures.cliDelegated.tcsig)
     const byRoot = file(`${name}-root-revocation.json`, (await testRevocation(data.keys.mistlRoot.seedLabel, data.keys.cliLeaf.did)).text)
     const byOther = file(`${name}-other-revocation.json`, (await testRevocation('mistsign interop unrelated issuer', data.keys.cliLeaf.did)).text)
-    expect(run(cli, sig, original, ROOT, '--revocations', byRoot)).toBe(2)
-    expect(run(cli, sig, original, ROOT, '--revocations', byOther)).toBe(0)
+    expect(run(cli, sig, original, ROOT, LEGACY, '--revocations', byRoot)).toBe(2)
+    expect(run(cli, sig, original, ROOT, LEGACY, '--revocations', byOther)).toBe(0)
   })
 
   it('rejects the leaf revoked by a real `mistl key revoke` document', () => {
@@ -59,8 +62,8 @@ describe.each(clis)('%s CLI verify', (name, cli) => {
     const target = file(`${name}-${real.content.name}`, real.content.text)
     const sig = file(`${name}-${real.content.name}.tcsig`, real.tcsig)
     const revocations = file(`${name}-mistl-revocations.json`, real.revocations.cumulative.text)
-    expect(run(cli, sig, target, real.root)).toBe(0)
-    expect(run(cli, sig, target, real.root, '--revocations', revocations)).toBe(2)
+    expect(run(cli, sig, target, real.root, LEGACY)).toBe(0)
+    expect(run(cli, sig, target, real.root, LEGACY, '--revocations', revocations)).toBe(2)
   })
 
   it('accepts a signature made now by this library', async () => {

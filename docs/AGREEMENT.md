@@ -11,7 +11,7 @@
 
 mistsign を、mistlib を利用するアプリに複数の当事者の署名による合意形成を追加する npm ミドルウェアとする。mistvault（分散保管）、mistai（AI の共有）と同じく、アプリが既存のノードや鍵を注入する。合意の生成・検証・集約は `@tik-choco/mistsign/agreement` で完結し、`mistlib`、配送サーバー、DID リゾルバ、ブラウザ UI を必須にしない。鍵管理はホストアプリが担い、既存の `DidSigner` を使う。
 
-新規文書は `mistsign:*` の type で分離する。既存の `tc-sign:signature` v1（.tcsig）、DelegationV1、`tc-sign:revocation` と相互運用するが、それらの既存形式・意味・受理規則は変更しない。署名済みファイルを新たな合意の対象として組み込めるが、従来のファイル署名だけで合意への同意を意味しない。
+新規文書は `mistsign:*` の type で分離する。既存の `tc-sign:signature` v1（.tcsig）、`tc-sign:revocation`、protocol の Grant v1・状態記録 v1 と相互運用するが、それらの既存形式・意味・受理規則は変更しない。署名済みファイルを新たな合意の対象として組み込めるが、従来のファイル署名だけで合意への同意を意味しない。
 
 この形式は、内容への承諾を証拠化するものであって、法的な契約成立、実在人物の本人性、法的代理権、支払・財産移転、業務の実行、完全な配送、分散合意アルゴリズム（Raft 等）による一意な履歴や不可逆の最終性を保証しない。電子契約にも使えるが、法令適合性の判断は別途必要。検証者が持っていない意思表示・失効情報の不存在も証明できない。
 
@@ -72,7 +72,7 @@ mistsign を、mistlib を利用するアプリに複数の当事者の署名に
 1. 正しい UTF-8、BOM なし、JSON 構文、孤立サロゲートなし（文字リテラル・エスケープ双方）。重複キーは、エスケープをデコードした同一キーを全階層で拒否する。
 2. すべての数値トークンは `^(?:0|-?[1-9][0-9]*)$` かつ厳密な整数範囲 −9007199254740991〜9007199254740991（±(2^53−1)）。-0、1.0、1e0、NaN/Infinity、範囲外は拒否し、丸めて受理しない。正負・上限等のフィールド個別制約はさらに適用する。
 3. ネスト深さ最大128（最外オブジェクトを深さ1と数える）。JS API から直接構築する場合も同等の値検査（-0、穴のある配列、undefined、非プレーンオブジェクト、孤立サロゲート、循環、BigInt 等を拒否）を行う。生 JSON の重複キーはすでに JSON.parse 済みの値からは検出できないため、外部入力は原則バイト列で受ける。
-4. 新形式の各オブジェクトは明記されたフィールドのみ許可する（extensions のデータ内部を除く）。組み込む DelegationV1・失効文書も agreement v1 の生 JSON 入力検査を満たすこと。DelegationV1 のフィールドは §4.2、失効文書のフィールド・署名は既存 tc-sign 仕様に従い、それらを単独で検証する従来仕様は変えない。
+4. 新形式の各オブジェクトは明記されたフィールドのみ許可する（extensions のデータ内部を除く）。組み込む Grant・状態記録・旧形式の DelegationV1・失効文書も agreement v1 の生 JSON 入力検査を満たすこと。Grant と DelegationV1 のフィールドは §4.2、状態記録は protocol の仕様、失効文書のフィールド・署名は既存 tc-sign 仕様に従い、それらを単独で検証する従来仕様は変えない。
 
 | 論点 | tc-sign stablejson／既存署名入力 | mistseed envelope の canonicalJson／parseStrictJson | agreement v1 |
 | --- | --- | --- | --- |
@@ -292,7 +292,9 @@ extensions は object。名前は小文字 ASCII の逆 DNS ベース（少な�
 | decision | 必 | string、`accept` / `reject` / `withdraw` のいずれか |
 | signedAt | 必 | Timestamp、署名者の自己申告。時刻証明とは別。 |
 | comment | 任 | string、最大4 KiB。説明に留め、条件の追加・変更や条件付き同意を表せない。 |
-| delegation | 任 | 既存 DelegationV1、§4.2 |
+| grant | 任 | Grant v1（用途 `agreement`）、§4.2。正規化 JSON で最大 8,192 byte |
+| stateDigest | 条件付き | lowerHex(SHA-256(C(状態記録)))、64 文字。grant があるときだけ必須 |
+| delegation | 任 | 旧形式の DelegationV1、§4.2。読めるが算入しない。grant と同時には使えない |
 | extensions | 任 | Extensions、§3.5 |
 | criticalExtensions | 任 | string[]、§3.5 |
 | signature | 必 | Signature |
@@ -310,12 +312,17 @@ decisionId は派生値であり D 自体に入れない。signature を含め�
 
 ### 4.2 委任と当事者の帰属
 
-- 直接署名: delegation が存在しなければ署名鍵 DID = fromId = party が必須。
-- 委任署名: delegation は既存の `{"v":1,"root":DID,"leaf":DID,"iat":Timestamp,"exp":Timestamp,"sig":Signature}`（6 フィールドのみ。新形式内では未知フィールドを認めない。旧 DelegationV1 単体の署名規則は変更しない）。root が C({v,root,leaf,iat,exp}) を署名したもの。root≠leaf、leaf=fromId、iat<exp、期間最大400日、判定時刻 t は iat−5分 ≤ t ≤ exp+5分（境界を含む）、root の署名の検証成功。さらに party=root が必要。delegation 全体（sig も含む）は外側の意思表示署名で拘束される。
-- 無効な委任は root 帰属を絶対に認めない。tc-sign は不正な委任を leaf に格下げするが、**agreement では明示した party が厳密な投票主体であるため、委任を添付して無効なら票を採用しない**。leaf 自身の暗号署名の有効性は診断に残す。leaf 自身を当事者として投票するなら delegation なしの意思表示が必要。
-- 既存 tc-sign §7.2 と同様、失効文書は主張された root と fromId の組に適用し、委任が無効だからといって無視しない。失効の扱いは §6.3。
-- 複数端末の fromId が異なっても、有効な委任による同じ party は一人と数える。root 自身の署名も同じ集合に属す。閾値計数に使うキーは leaf ではなく party。同じ leaf が別 root から正当に委任されることはあり得るため、実世界の主体の一意性はローカル信頼方針で確認する。root とその leaf を別々の当事者として列挙しないことを推奨する（全委任情報を知らなければ検出不能）。
-- DelegationV1 は本人に代わって署名する鍵のリンクであり、価格・目的・act・対象を制限する権限証明ではない。権限限定が必要な取引では直接 root 署名に限定するか、§8 の将来拡張を必須にする。
+- 直接署名: grant も delegation も存在しなければ署名鍵 DID = fromId = party が必須。
+- 端末の署名: grant に、当事者の root が端末へ出した Grant v1（protocol の `docs/plans/auth/grant.md`）を 1 つ入れる。iss=party、aud=fromId が必要で、違えば party-mismatch。grant 全体（sig も含む）は外側の意思表示署名で拘束される。
+  - 用途 `agreement`、操作 `accept`、資源は agreementId（`*` も可）。`accept` の Grant は、同じ合意への reject と withdraw にも使える。`rel` は `device`、`par` は null、期間は最大 24 時間。`lim` は使えない。`to` があればローカル方針の verifier を含むこと。判定時刻 t は nbf−2分 ≤ t < exp。
+  - stateDigest は、意思表示の時点で最新の、当事者の状態記録 v1 の digest。意思表示の署名と、decisionId を対象とする時刻証明の両方で固定される。記録そのものは束の states に入れる。
+  - 検証では、束と検証者の手元の状態記録を合わせて使う。stateDigest が指す記録そのものが、無いか t + 5 分より後の発行なら `state-unavailable`、t の 24 時間前より古ければ `state-stale`、devices に fromId を載せていなければ `device-unlisted`。ほかに、t + 5 分までに発行された最新の記録が t から 24 時間以内で、devices に fromId を載せていること、番号の衝突が無いことを確かめる。
+  - 満たさない Grant は票の除外理由 invalid-grant になり、落ちた検査を `grant.reason` に入れる。
+- 無効な Grant は root 帰属を絶対に認めない。**明示した party が厳密な投票主体であるため、添付した Grant が無効なら票を採用しない**。leaf 自身の暗号署名の有効性は診断に残す。leaf 自身を当事者として投票するなら grant なしの意思表示が必要。
+- 旧形式: DelegationV1（`{"v":1,"root":DID,"leaf":DID,"iat":Timestamp,"exp":Timestamp,"sig":Signature}`、6 フィールドのみ）には用途が無く、チャット用に委任した鍵でも合意できてしまう。以前の束を読めるように形と party=root・fromId=leaf の対応だけを検査し、**委任の有効性にかかわらず算入しない**（legacy-delegation）。算入を認める設定は置かない。新しく作ることもしない。
+- 既存 tc-sign §7.2 と同様、失効文書は主張された root と fromId の組に適用し、Grant や委任が無効だからといって無視しない。失効の扱いは §6.3。
+- 複数端末の fromId が異なっても、有効な Grant による同じ party は一人と数える。root 自身の署名も同じ集合に属す。閾値計数に使うキーは leaf ではなく party。同じ leaf が別 root から正当に Grant を受けることはあり得るため、実世界の主体の一意性はローカル信頼方針で確認する。root とその leaf を別々の当事者として列挙しないことを推奨する（全委任情報を知らなければ検出不能）。
+- Grant が制限するのは用途・合意書・期間・検証者であり、価格などの条件は制限しない。権限限定が必要な取引では直接 root 署名に限定するか、§8 の将来拡張を必須にする。
 
 ### 4.3 複数の決定の意味（順序に依存しない v1 案）
 
@@ -419,6 +426,7 @@ v1 は不可逆の「成立イベント」を定義しない。成立を見た�
 | contents | 任 | ContentAttachment[]。対象の生バイトを後で添付できる。 |
 | timestamps | 任 | TimestampAttachment[]、RFC 3161 の時刻証明（署名後取得）。 |
 | revocations | 任 | `tc-sign:revocation` v1[]、署名を含む既存形式の完全なオブジェクト。変換しない。 |
+| states | 任 | 状態記録 v1[]（protocol の `docs/plans/auth/state.md`）、最大 256 件、1 件 48 KiB まで。Grant による意思表示の stateDigest が指す記録を含める。空なら省略する（Grant を知らない実装が空の束を読めるように）。 |
 | proofs | 任 | ProofAttachment[]、将来の型付き補助証拠（§8）。 |
 
 省略された各任意配列は空集合と同じ扱い（束自体は署名対象ではない）。`formed`、票数、本人確認済みフラグ、信頼ルートなどの権威ある判定値は束に入れない。自己申告値によって検証を省略してはならない。
@@ -488,7 +496,7 @@ messageImprint = SHA-256(C(D))、つまり decisionId の sha256: 以降の値�
 
 同じ合意 ID について、再計算結果と C(proposal) が一致する場合のみ、収集時の決定集合を和集合にする。
 
-- decisions は decisionId、timestamps は (decisionId, SHA-256(token DER))、revocations は SHA-256(C(document))、proofs は SHA-256(C(attachment)) で重複排除。contents は subjectId により照合し、矛盾はエラー。ハッシュが同一でバイト列が異なる場合は衝突として拒否する。
+- decisions は decisionId、timestamps は (decisionId, SHA-256(token DER))、revocations と states は SHA-256(C(document))、proofs は SHA-256(C(attachment)) で重複排除。contents は subjectId により照合し、矛盾はエラー。ハッシュが同一でバイト列が異なる場合は衝突として拒否する。
 - merge 前に型・署名・参照・資源上限を検証する。未確認の署名や不正な添付を既存の有効束に取り込まない。一時的に不足する参照（提案未到達等）は別キューに保留。失効情報があるからといって過去の正しく署名された決定を削除せず、対象の時刻で再評価する。
 - 書き出しは stablejson のキー順、2スペース、末尾 LF を推奨。決定や添付の配列は上記識別キーのバイト順、contents は subjectId 順を推奨（提案・意思表示内部の配列には適用禁止）。束の検証・票数は収録順に依存しない。
 
@@ -509,8 +517,10 @@ trust policy は **提案外** のローカル設定で、束が宣言・緩和�
 | requireTimestamp | 全意思表示の確認済み時刻証明を要求。提案の timePolicy を強化できるが緩和不可。 |
 | tsaRoots | 信頼できる別経路で入手した PEM の TSA ルート証明書集合。束からの供給を盲信しない。 |
 | revocations | 検証者が知っている失効文書の生 JSON バイト列。束内のものと和集合。 |
+| states | 検証者が持つ状態記録。束内のものと合わせて使う。 |
+| verifier | 検証者自身の DID。Grant の `to` と照合する。 |
 | requireContent | true のとき全対象の実バイト確認必須。false/省略では内容が欠けても署名・票の検証は可能。 |
-| directOnly | true のとき委任意思表示は算入しない。権限を制限できない v1 でのローカル強化策。 |
+| directOnly | true のとき Grant による意思表示は算入しない。root の鍵の直接署名だけを認める。 |
 
 検証は HTTP、mistlib、TSA、OCSP、DID の外部解決、可変の外部条件 URL などに一切アクセスしない。外部バイト入力を取得するのは検証呼出し前のホストの責務。
 
@@ -536,7 +546,7 @@ RFC 3161 の検証は tc-sign §7.1 の受理方式に従う（SHA-256 messageIm
 
 - signedAt > now + 5 分なら不適格（future-signed-at）。T > now + 5 分の証明は未確認ではなく不合格。
 - T が確認済みで signedAt > T + 5 分なら不適格（timestamp-time-conflict）。signedAt が T より古いこと自体は認め、T−signedAt ≥ 1 時間で注意（timestamp-late）。古い意思表示に後で取得した証明では判定時刻が遅くなる。
-- DelegationV1 は §4.2 の ±5 分（400日上限）。署名者一覧の有効期間は t に対し包含、失効前は厳密に t < revokedAt。証明の accuracy は tc-sign 同様表示のみ、計算に使わない。時刻比較は精度を落とさない。
+- Grant は §4.2 の nbf−2分 ≤ t < exp（24 時間上限）。署名者一覧の有効期間は t に対し包含、失効前は厳密に t < revokedAt。証明の accuracy は tc-sign 同様表示のみ、計算に使わない。時刻比較は精度を落とさない。
 - expiresAt=E がある場合、意思表示は **signedAt ≤ E かつ t ≤ E** の場合だけ算入（境界包含）。自己申告の時計や通信遅延があっても締切自体には5分の猶予を付けない。5分は時計矛盾・委任判定等にのみ適用。高信頼目的は timestamp-required とし、TSA の取得完了も締切に間に合うようにする。
 - createdAt は提案に束縛された自己申告。開放時刻の下限を意味しない。実際の提案提示時刻・受領時刻・承諾時刻を証明せず、署名が作られた瞬間を確定しない。開始期間等の業務上の条件を terms に明記するか、将来の必須拡張で扱う。
 - now > E でも期限内の十分な合意証拠があれば formed とできる（保管後の検証）。期限を過ぎて届いた証拠でも t と signedAt が期限内なら算入する。成立できる実データ集合の締切と、ネットワークでの受領締切を混同しない。証明なしでは期限後に過去の signedAt を捏造できることを明示する。
@@ -549,9 +559,11 @@ RFC 3161 の検証は tc-sign §7.1 の受理方式に従う（SHA-256 messageIm
 
 tc-sign DESIGN.md §7.2 と同じ失効の単位 (root DID, leaf DID)。束にある全失効文書とローカル文書について形式・署名を確認し、最も早い revokedAt を用いる。発行者は root の鍵自身。既存の最大件数、leaf 重複不可・root≠leaf、revokedAt≤issuedAt+5分、理由最大1000 Unicode スカラー等を適用する。ローカル側は現行の tc-sign 形式検査を使い、束内に収録するときは §2 の新形式入力制約も満たす文書に限る。
 
-- decision.delegation が主張する root と、decision.fromId が失効文書の issuer/revoked の組に一致すると適用（無効な委任でも確認）。
+- decision.grant（旧形式では delegation）が主張する root と、decision.fromId が失効文書の issuer/revoked の組に一致すると適用（無効な Grant や委任でも確認）。
+- 状態記録に載った端末と Grant の失効、root の引き継ぎも同じ時刻の規則で判定する（invalid-grant、reason は revoked）。root の直接署名でも、root の記録に番号の衝突があるか、引き継ぎがあって時刻証明でそれより前と示せなければ、signer-stopped として除外する。
+- 束の状態記録が不正か、発行時刻が now + 5 分より後なら、invalid-state で束全体を拒否する。当事者以外の root の記録は attachment-target-mismatch で拒否する。引き継ぎ先の記録などは、検証者が states で渡す。
 - 確認済み time.source=timestamp かつ t < revokedAt なら算入可能。他の条件も満たす必要がある。同時刻・以後・自己申告の signedAt しかない場合は適用された意思表示を算入しない（revoked-at-or-after / revoked-without-timestamp）。
-- 委任なしの署名、他 root による委任には適用不可。fromId が別の root の失効対象なら注意を表示（revocation-reported-by-other-root）。
+- 直接署名、他 root の Grant には適用不可。fromId が別の root の失効対象なら注意を表示（revocation-reported-by-other-root）。
 - 一度検証した失効はローカルアプリが保存し、再同期で消去しない。古い文書が来ても最も早い時刻を保持。失効文書の完全性・最新性はオフラインで分からない。issuedAt/revokedAt は root の自己申告（root が事後に時刻証明のない署名を無効化し得る）。
 - root の鍵自体の失効・ローテーションは v1 の tc-sign:revocation では扱えない。ローカル信頼設定の変更と新提案を必要とする。主体 DID の移行は別仕様。
 - 不正な失効文書を黙って無視したり、それに基づき他人の票を否認したりしない。束内なら invalid、ローカル入力なら error とする。
@@ -609,7 +621,9 @@ verifyAgreement(bundleBytes, localContents, trust, now):
             return invalid("signature-mismatch", decisionId(D))
         // claimed root との一致は shape/party の束縛にも使う。
         assert D.party in P.parties
-        assert (D.delegation absent and D.party == D.fromId)
+        assert (D.grant and D.delegation absent and D.party == D.fromId)
+               or (D.grant present and D.party == D.grant.iss
+                   and D.grant.aud == D.fromId)
                or (D.delegation present and D.party == D.delegation.root
                    and D.delegation.leaf == D.fromId)
         // 署名された不一致は invalid。署名が正しくても偽主体。
@@ -625,10 +639,13 @@ verifyAgreement(bundleBytes, localContents, trust, now):
         if (P.timePolicy == "timestamp-required" or trust.requireTimestamp)
             and not T.verified: reasons += "timestamp-required"
 
-        if D.delegation present:
-            if t is not null and not verifyDelegationAt(D.delegation, t, D.fromId):
-                reasons += "invalid-delegation"
-            if trust.directOnly: reasons += "delegation-not-allowed"
+        S = B.states UNION trust.states
+        if D.grant present:
+            if t is not null and not verifyAgreementGrant(D.grant, D.stateDigest, id, t, D.fromId, S):
+                reasons += "invalid-grant"
+        else if D.delegation present: reasons += "legacy-delegation"
+        else if t is not null and rootStopped(S, D.party, T): reasons += "signer-stopped"
+        if trust.directOnly and (D.grant or D.delegation present): reasons += "delegation-not-allowed"
 
         reasons += revocationCheck(R, D, T)    // 失効前は verified T < revokedAt
         if P.expiresAt exists and (D.signedAt > P.expiresAt
@@ -673,7 +690,7 @@ verifyAgreement(bundleBytes, localContents, trust, now):
 
 実装間での判定の境界を次のように定める。
 
-- 委任の形（6フィールド、DID、Timestamp、Signature の字句）が不正なら invalid。party/root または fromId/leaf の対応違いは party-mismatch。対応が正しくても root=leaf、期間・root 署名の検査失敗はその票の invalid-delegation。失効は同じ票にも適用する。
+- grant がオブジェクトでない、iss か aud が DID でない、stateDigest の有無が合わない、grant と delegation が両方ある場合は invalid。8,192 byte を超えれば resource-limit。party と iss、fromId と aud の対応違いは party-mismatch。Grant のほかの検査の失敗は、その票だけを invalid-grant で除外する。旧形式の委任は形（6フィールド、DID、Timestamp、Signature の字句）が不正なら invalid、正しければその票を除外する。失効は同じ票にも適用する。
 - 時刻証明の確認能力はローカルのオフライン検証関数で供給する。入力は署名込みの digest 32 byte、token DER、独立した TSA roots、評価時刻。検証済み genTime は UTC の秒または小数1〜9桁で受け取りナノ秒で比較する。トークンの不合格と検証器自体の障害を区別する。timestamp-required の提案は意思表示が0件でも検証能力を要求する。merge の前提検査は署名・構造・添付参照までで、票の適格性は合成後にローカル方針で再計算する。
 - サイズ上限は原文に適用する。JS 値・束内部の単体については C(x) の長さで検査する。深さはコンテナだけを数え、束の一番外側を含める。上限付き自由文・配列が上限を超えれば resource-limit。制御文字は Unicode の Cc、パス区切りは / とバックスラッシュ。JS 値は自身の列挙可能な文字列キーとデータプロパティだけを持つプレーンオブジェクトまたは密な配列からスナップショットを作る。
 - 評価結果の parties と contents は提案順、decisions は decisionId 順。decisionIds はその当事者の適格な全証拠を含む。exclusions、notices、否定の種別は重複を除いたコード順。missingRequirements は all/threshold では不足人数、roles では各要求 role と不足人数（充足なら0）。検査を中断した場合は status と errors を返し、内容照合済みのときは contents と contentStatus も返す。
@@ -711,7 +728,7 @@ verifyAgreement(bundleBytes, localContents, trust, now):
 }
 ```
 
-実際の result にはさらに `parties[]`（did、role、vote: accepted/negative/unanswered、採用された decisionId 群、reject/withdraw の区別、conflict）、`decisions[]`（decisionId、party、fromId、signatureValid、eligible、delegation/identity/time/失効の情報、exclusions[]）、`contents[]`（subjectId、status: verified/missing/mismatch）、`missingRequirements`（all/threshold の不足人数、又は role ごとの不足人数）を付ける。timeAssurance は算入可能な意思表示が0件なら none、全て時刻証明済みなら timestamp、全て自己申告なら self-declared、混在なら mixed。identityAssurance も同様に none/checked/unchecked/mixed とする（公的本人性ではない）。要件の充足だけを表す formed と独立に確認できるようにする。deadlinePassed は now > E のみ（E なしなら false）。
+実際の result にはさらに `parties[]`（did、role、vote: accepted/negative/unanswered、採用された decisionId 群、reject/withdraw の区別、conflict）、`decisions[]`（decisionId、party、fromId、signatureValid、eligible、grant/identity/time/失効の情報、exclusions[]）、`contents[]`（subjectId、status: verified/missing/mismatch）、`missingRequirements`（all/threshold の不足人数、又は role ごとの不足人数）を付ける。timeAssurance は算入可能な意思表示が0件なら none、全て時刻証明済みなら timestamp、全て自己申告なら self-declared、混在なら mixed。identityAssurance も同様に none/checked/unchecked/mixed とする（公的本人性ではない）。要件の充足だけを表す formed と独立に確認できるようにする。deadlinePassed は now > E のみ（E なしなら false）。
 
 contentStatus は全 Subject を実際に照合済み（又は subjects が空）なら verified、不足があれば missing、不一致なら mismatch。formed + missing はハッシュに対する合意証拠の成立であり、資料の実体を確認していない。アプリが契約の実行等を許すときは条件の可読性、時間・本人性・目的等のローカル要件もチェックする。単一の valid:bool で全てをまとめない。
 
@@ -727,14 +744,16 @@ contentStatus は全 Subject を実際に照合済み（又は subjects が空�
 | agreement-id-mismatch / decision-agreement-mismatch | invalid: 提案のハッシュ不一致／他の提案への署名 |
 | party-unlisted / party-mismatch | invalid: 意思表示の当事者・委任の宣言が一致しない |
 | missing-signature / signature-mismatch | invalid: 意思表示署名の欠落、不正 |
-| invalid-revocation | invalid 又は error: 束内／ローカル失効文書の不正 |
+| missing-state | invalid: 署名時に、grant に必要な当事者の状態記録が渡されていない |
+| invalid-revocation / invalid-state | invalid 又は error: 束内／ローカルの失効文書・状態記録の不正 |
 | attachment-target-mismatch / content-mismatch / digest-collision | invalid: 添付参照／対象バイト／ID 衝突 |
 | missing-content / content-read-error | error: 必須（ローカル方針）の対象データ不足／読込失敗 |
 | expect-mismatch / purpose-not-allowed | invalid: 外部で期待した対象・party・用途と異なる |
 | invalid-signers / invalid-policy / crypto-error | error: ローカル信頼入力不正／暗号機能利用不可 |
 | timestamp-unsupported | error: 必要な確認能力が未実装 |
 | timestamp-invalid / timestamp-required / timestamp-time-conflict / future-signed-at | 票除外: 時刻証明・時刻矛盾 |
-| invalid-delegation / delegation-not-allowed | 票除外: root に帰属できない／禁止された委任 |
+| invalid-grant / legacy-delegation / delegation-not-allowed | 票除外: root に帰属できない／旧形式の委任／directOnly で禁止 |
+| signer-stopped | 票除外: 直接署名した root の状態記録に、番号の衝突／鍵の引き継ぎがある |
 | revoked-without-timestamp / revoked-at-or-after | 票除外: 適用された失効と時刻 |
 | decision-after-deadline | 票除外: 締切より後の意思表示 |
 | signer-root-required / signer-type-mismatch / signer-outside-period / signer-unlisted | 票除外: ローカル署名者一覧に不適合 |
@@ -766,7 +785,7 @@ v1 の平文 bundle は **全当事者に提案全体が開示される設計**�
 
 - 配送・保管は当事者限定のチャネル、必要に応じて受信者ごとにアプリ層の認証付き暗号化・鍵管理を利用する。保管庫への暗号化保存を mistvault で担うなど、保管・アクセス制御の方針はホストが選ぶ。ハッシュや room ID のみを秘密扱いしない。
 - 氏名、住所、口座情報、旅券、個人番号、認証情報などを標準の提案フィールドに要求しない。必要最小限の DID／役割／条件のみ含め、displayName を省略する。業務文書のハッシュだけを提案に載せ、実物は別の暗号化経路で送ることもできる。ただしハッシュから低エントロピー内容を推測され得る。提案 nonce は取引間の ID 相関を減らすが、Subject の平文ハッシュや DID の相関を隠さない。
-- 取引ごとに独立 DID を使う等で相関を減らせるが、root を公開する DelegationV1 はリンク可能であり、既存の本人照合や長期識別子とのトレードオフがある。
+- 取引ごとに独立 DID を使う等で相関を減らせるが、root を公開する Grant と、端末の一覧を含む状態記録はリンク可能であり、既存の本人照合や長期識別子とのトレードオフがある。
 - TSA へ送るのは署名済み決定の digest（と RFC 3161 の要求用情報）だけ。本文・DID 一覧を送らない。TSA 利用時刻やアクセス元のメタデータの露出はあり得る。
 - 署名の検証はオフラインのため検証相手や資料が通信先へ漏れない。将来の選択的開示・ZK 本人証明は別仕様とし、現 v1 の JSON の一部分をハッシュし直すだけで実現したとはみなさない。開示せずに条件そのものの充足を証明する仕組み、暗号化された束の標準相互運用形式は未規定。
 
@@ -848,7 +867,7 @@ DID を変更せず、DID の主体に関する属性・本人性を別証拠で
 | --- | --- |
 | `createProposal(fields: ProposalFields): Proposal` | fields には type/v/nonce 以外を指定。nonce は Web Crypto の getRandomValues で16 byte を生成する。 |
 | `parseProposal(input: ProposalInput): Proposal` / `agreementId(input: ProposalInput): string` | 提案・参照・内包内容を検査し、独立した値または全体の ID を返す。 |
-| `signDecision(p: ProposalInput, choice: Choice, signer: DidSigner, options?: DecisionOptions): Promise<Decision>` | options に signedAt（Date または epoch ms）、party、delegation、comment、extensions、criticalExtensions を指定可能。party の既定は委任の root、直接署名なら signer.did。 |
+| `signDecision(p: ProposalInput, choice: Choice, signer: DidSigner, options?: DecisionOptions): Promise<Decision>` | options に signedAt（Date または epoch ms）、party、grant、state（grant に必須。現在の状態記録）、comment、extensions、criticalExtensions を指定可能。party の既定は grant の iss、直接署名なら signer.did。 |
 | `parseDecision(d: DecisionInput): Decision` / `decisionId(d: DecisionInput): string` | スキーマを検査し、値または署名込みの ID を返す。署名の真偽・適格性は verifyDecision で判定する。 |
 | `verifyDecision(p: ProposalInput, d: DecisionInput, options?: AgreementOptions, attachments?: Attachments): Promise<DecisionResult>` | 提案との拘束と署名を検証し、当該意思表示の eligible、exclusions と根拠を返す。 |
 | `createBundle(p: ProposalInput, decisions?: readonly DecisionInput[], attachments?: Attachments): Promise<Bundle>` | 各証拠の署名・構造・参照を検査して重複を除き、正規順の束を返す。proof の内容は不透明、時刻証明の信頼検証は成立判定時に行う。 |
@@ -892,13 +911,13 @@ DID を変更せず、DID の主体に関する属性・本人性を別証拠で
 | mode | input の主な項目（案） | expected の主な項目 |
 | --- | --- | --- |
 | proposal | proposal（生 JSON 文字列）又は proposalBase64（生バイト・不正 UTF-8 用） | valid、canonical（正規化 JSON テキスト）、agreementId、又は errorCode |
-| decision | proposal、seedLabel、signedAtMs、party、decision、任意 delegation/extension 等（生成ケース）又は decisionDocument 生 JSON/decisionDocumentBase64（検証ケース）と nowMs | valid、payload、signatureDocument（整形済み文書）、decisionId、timestampDigestHex、party/leaf、又は errorCode |
-| verify | bundle 又は bundleBase64、nowMs、任意 contents（subjectId/dataBase64）、revocations（生 JSON）、signers、rootsBase64（PEM バイト列の Base64 配列）、期待値・ローカル方針 | status、result の機械可読フィールド（票・根拠・各要件・内容状態・errorCode/noticeCode 等） |
+| decision | proposal、seedLabel、signedAtMs、party、decision、任意 grant と state（状態記録の生 JSON）/extension 等（生成ケース）又は decisionDocument 生 JSON/decisionDocumentBase64（検証ケース）と nowMs | valid、payload、signatureDocument（整形済み文書）、decisionId、timestampDigestHex、party/leaf、又は errorCode |
+| verify | bundle 又は bundleBase64、nowMs、任意 contents（subjectId/dataBase64）、revocations・states（生 JSON）、signers、rootsBase64（PEM バイト列の Base64 配列）、期待値・ローカル方針 | status、result の機械可読フィールド（票・根拠・各要件・内容状態・errorCode/noticeCode 等） |
 | merge | bundles（生 JSON 文字列の配列）、nowMs、方針 | valid、mergedBundle（正規順）、再検証結果、又は errorCode |
 
 raw JSON を格納するフィールドは外側の JSON パースで得た文字列をそのまま UTF-8 にする。内側のパース・JSON.stringify を挟まない。特に重複キー・負ゼロ・丸めの負例が消えないようにする。時刻は nowMs 等の固定入力だけを使う。fixture に秘密鍵を保存せず、既存の公開 seedLabel（例 mistsign-vector/alice,bob,carol）からテスト鍵を導出する。鍵・テスト用 TSA は実運用に使わない。
 
-決定的生成結果（canonical、id、payload、署名済み整形文書、timestampDigest）を byte 単位で比較。verify 結果は機械可読値を比較し、日本語メッセージは言語間で比較しない。期限、委任、revocation の境界はミリ秒だけでなく TSA の sub-ms 精度の違いも検査する。未実装 timestamp のケースは対応済み実装の期待値と明確に分離して unsupported をテストし、未検証を verified としない。
+決定的生成結果（canonical、id、payload、署名済み整形文書、timestampDigest）を byte 単位で比較。verify 結果は機械可読値を比較し、日本語メッセージは言語間で比較しない。採用された時刻証明の tokenDigest は束のトークンから計算できるため、ベクタには書かない。各実装のテストが、採用されるべきトークンの位置（timestamps の添字）を持ち、その SHA-256 と結果を比べる（TypeScript 版は `src/agreement/vectors.test.ts` の `adoptedTokens`）。期限、委任、revocation の境界はミリ秒だけでなく TSA の sub-ms 精度の違いも検査する。未実装 timestamp のケースは対応済み実装の期待値と明確に分離して unsupported をテストし、未検証を verified としない。
 
 ### 10.2 ケース一覧
 
@@ -962,7 +981,7 @@ tc-sign の README・DESIGN.md では共通ベクタは Go 実装を基準に生
 | U04 | 成立条件と拒否権の表現 | all / threshold / roles の3方式、一 DID 一役割、否定はその票だけに効く。専用必須 role で veto を表現できる。複数役割・複雑な論理条件・重み付けは将来版にし、二重計数や式評価の不整合を避ける。 |
 | U05 | 締切と時計 | expiresAt は任意、signedAt と t の両方が E 以下。締切は猶予なし、委任等の5分は互換維持。期限切れ後の適格な証拠を認める。厳格な用途は timestamp-required、別途受領期限や業務の開始時刻が必要なら明示的なプロファイルを設計。 |
 | U06 | 時刻証明機能の段階導入・複数 TSA | RFC 3161 の場所と digest を先に固定、当面は未対応のとき fail-closed。複数添付のうち信頼して検証できた最早 T を選び、無効トークンを診断。複数証明を許すことの運用メリットと不正添付への扱いは test vector で検証。 |
-| U07 | 委任と権限・本人の数え方 | 既存 DelegationV1 は厳密な party=root 帰属のみ、添付無効なら非算入（tc-sign 既存 leaf fallback は変えない）。directOnly を提供。root DID を単位とし、人間・組織の一意性は独立証拠。金額・行為を許可する権限付き委任はフェーズ6へ。 |
+| U07 | 委任と権限・本人の数え方 | 用途 `agreement` の Grant だけを party=root に帰属させ、添付無効なら非算入。用途の無い DelegationV1 は常に非算入。directOnly を提供。root DID を単位とし、人間・組織の一意性は独立証拠。金額・行為を許可する権限付き委任はフェーズ6へ。 |
 | U08 | 不正な証拠／適格でない票の扱い | 構造や署名の不正は束 invalid、正しい署名でも時刻・信頼条件・委任・失効不適格なら非算入＋理由。全証拠を無言で無視する実装や、期限外の任意票が他人の成立証拠を破壊する実装を避ける。受信時に隔離してから merge。 |
 | U09 | 内容の自足性・表示名 | 署名・当事者・条件・displayName は固定。大きな資料は分離可、束に後付け添付。内容 missing を別軸で報告、requireContent で厳格化。署名対象外の連絡先名は外部 UI。全てを埋め込むと P2P のサイズとプライバシーに不利。 |
 | U10 | 合意 ID と改訂／取引の同一性 | nonce 必須の SHA-256 内容アドレス、supersedes は直前の ID 一つ。改訂は再署名。合意同士の系列 ID や分岐の収束方針、旧合意の解除・実行を一意化する必要はアプリ単位で検討。 |

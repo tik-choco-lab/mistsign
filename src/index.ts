@@ -2,7 +2,7 @@ export { signFile, timestampDigest, SIGNATURE_TYPE } from './sign.js'
 export type { SignOptions, SignatureV1, SignatureFileInfo } from './sign.js'
 export { verify } from './verify.js'
 export type { VerifyInput, VerifyOptions, VerifyOutcome, VerificationResult, VerificationStatus,
-  ResultSigner, ResultIdentity, ResultTime, ResultTimestamp, ResultDelegation, NoticeCode } from './verify.js'
+  ResultSigner, ResultIdentity, ResultTime, ResultTimestamp, ResultDelegation, ResultGrant, NoticeCode } from './verify.js'
 export { didKeyFromEd25519PublicKey, ed25519PublicKeyFromDidKey, isEd25519DidKey } from './didKey.js'
 export { canonicalJson, parseStrictJson, prettyJson, MAX_SIGNATURE_SIZE } from './json.js'
 export type { JsonValue, JsonObject, JsonInput, JsonMode } from './json.js'

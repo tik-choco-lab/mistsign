@@ -1,7 +1,8 @@
 import { CLOCK_SKEW, MS, parseTime } from '../time.js'
-import { verifyDelegationAt } from '../trust/delegation.js'
+import { evaluateGrant } from '../trust/grant.js'
 import type { RevocationEvaluation } from '../trust/revocation.js'
 import { matchSignerAt } from '../trust/signers.js'
+import type { StateStore } from '../trust/state.js'
 import { AgreementError, check } from './errors.js'
 import type { AgreementCode, NoticeCode } from './errors.js'
 import type { Policy } from './policy.js'
@@ -42,7 +43,7 @@ async function evaluateTime(decisionId: string, d: Decision, tokens: Tokens, p: 
 }
 
 export async function evaluateDecision(proposal: Proposal, decisionId: string, d: Decision,
-  tokens: Tokens, p: Policy, revocations: RevocationEvaluation): Promise<DecisionResult> {
+  tokens: Tokens, p: Policy, revocations: RevocationEvaluation, states: StateStore): Promise<DecisionResult> {
   const time = await evaluateTime(decisionId, d, tokens, p)
   const at = time.at === undefined ? undefined : parseTime(time.at)
   const signed = parseTime(d.signedAt)
@@ -57,16 +58,20 @@ export async function evaluateDecision(proposal: Proposal, decisionId: string, d
     if (at - signed >= 3600_000n * MS) notices.add('timestamp-late')
   } else if (proposal.timePolicy === 'timestamp-required' || p.opts.requireTimestamp) reasons.add('timestamp-required')
 
-  const g = d.delegation
-  let delegation: DecisionResult['delegation']
-  if (g) {
-    delegation = { root: g.root }
+  const timeProven = time.source === 'timestamp'
+  const { grant, delegation } = d
+  let grantResult: DecisionResult['grant']
+  if (grant) {
+    grantResult = { iss: grant.iss }
     if (at !== undefined) {
-      delegation.valid = await verifyDelegationAt(g, at, d.fromId)
-      if (!delegation.valid) reasons.add('invalid-delegation')
+      const { valid, reason } = await evaluateGrant(grant, { use: 'agreement', res: d.agreementId, at, timeProven, holder: d.fromId,
+        verifier: p.opts.verifier, stateDigest: d.stateDigest }, states)
+      grantResult = { valid, iss: grant.iss, ...(reason && { reason }) }
+      if (!valid) reasons.add('invalid-grant')
     }
-    if (p.opts.directOnly) reasons.add('delegation-not-allowed')
-  }
+  } else if (delegation) reasons.add('legacy-delegation')
+  else if (at !== undefined && states.stopped(d.party, Number(at / MS), timeProven)) reasons.add('signer-stopped')
+  if (p.opts.directOnly && (grant || delegation)) reasons.add('delegation-not-allowed')
   const revocation = revocations.revocation && { ...revocations.revocation }
   if (revocation) {
     revocation.beforeRevocation = time.source === 'timestamp' && at !== undefined && at < parseTime(revocation.revokedAt)
@@ -78,9 +83,9 @@ export async function evaluateDecision(proposal: Proposal, decisionId: string, d
     if (signed > end || (at !== undefined && at > end)) reasons.add('decision-after-deadline')
   }
   const identity: DecisionResult['identity'] = { checked: false }
-  if (p.signers && at !== undefined && (!g || delegation?.valid)) {
+  if (p.signers && at !== undefined && !delegation && (!grant || grantResult?.valid)) {
     // Empty leaf for delegated votes prevents a leaf-only row authenticating the party.
-    const match = matchSignerAt(p.signers, g ? '' : d.party, d.party, DECISION, '', at)
+    const match = matchSignerAt(p.signers, grant ? '' : d.party, d.party, DECISION, '', at)
     if (match.matched) {
       identity.checked = true
       identity.name = match.matched.name
@@ -90,6 +95,7 @@ export async function evaluateDecision(proposal: Proposal, decisionId: string, d
   if (!identity.checked) notices.add('identity-unchecked')
   if (Object.keys(d.extensions ?? {}).length) notices.add('unknown-noncritical-extension')
   return { decisionId, decision: d.decision, party: d.party, fromId: d.fromId, signatureValid: true,
-    eligible: !reasons.size, identity, time, ...(delegation && { delegation }), ...(revocation && { revocation }),
+    eligible: !reasons.size, identity, time, ...(grantResult && { grant: grantResult }),
+    ...(delegation && { delegation: { root: delegation.root, valid: false } }), ...(revocation && { revocation }),
     revocationNotices: revocations.revocationNotices, exclusions: [...reasons].sort(), notices: [...notices].sort() }
 }

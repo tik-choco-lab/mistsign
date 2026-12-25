@@ -3,6 +3,8 @@ import { canonicalJson } from '../json.js'
 import type { JsonObject } from '../json.js'
 import { parseRevocation } from '../trust/revocation.js'
 import type { RevocationDocument } from '../trust/revocation.js'
+import { parseState, STATE_LIMIT } from '../trust/state.js'
+import type { StateV1 } from '../trust/state.js'
 import { bindDecision, parseDecision, verifyDecisionSignature } from './decision.js'
 import { AgreementError, check } from './errors.js'
 import { parseProposal } from './proposal.js'
@@ -19,11 +21,12 @@ export interface EvidenceSet {
   contents: Evidence<ContentAttachment>
   proofs: Evidence<ProofAttachment>
   revocations: Evidence<JsonObject>
+  states: Evidence<StateV1>
 }
 function emptySet(): EvidenceSet {
-  return { decisions: new Map(), timestamps: new Map(), contents: new Map(), proofs: new Map(), revocations: new Map() }
+  return { decisions: new Map(), timestamps: new Map(), contents: new Map(), proofs: new Map(), revocations: new Map(), states: new Map() }
 }
-const limits = { decisions: 2048, timestamps: 2048, contents: 256, proofs: 256, revocations: 256 }
+const limits = { decisions: 2048, timestamps: 2048, contents: 256, proofs: 256, revocations: 256, states: 256 }
 function add<T>(map: Evidence<T>, key: string, value: T) {
   if (map.has(key)) check(canonicalJson(map.get(key)) === canonicalJson(value), 'digest-collision')
   else map.set(key, value)
@@ -35,7 +38,7 @@ export function ordered<T>(map: Evidence<T>): [string, T][] {
 export async function inspectBundle(input: BundleInput) {
   const wire = readDocument(input, BUNDLE_LIMIT)
   header(wire, BUNDLE)
-  fields(wire, 'type v agreementId proposal decisions', 'contents timestamps revocations proofs')
+  fields(wire, 'type v agreementId proposal decisions', 'contents timestamps revocations proofs states')
   object(wire.proposal)
   const proposal = parseProposal(wire.proposal as unknown as Proposal)
   const agreementId = contentId(proposal)
@@ -83,6 +86,14 @@ export async function inspectBundle(input: BundleInput) {
   for (const [, r] of ordered(evidence.revocations)) {
     try { revocations.push(await parseRevocation(canonicalJson(r))) } catch { throw new AgreementError('invalid-revocation') }
   }
+  for (const s of bundle.states ?? []) {
+    object(s)
+    check(utf8.encode(canonicalJson(s)).length <= STATE_LIMIT, 'document-too-large')
+    try { await parseState(s) } catch { throw new AgreementError('invalid-state') }
+    // A bundle must not spread the device list of someone who is not a party.
+    check(proposal.parties.some(p => p.did === s.root), 'attachment-target-mismatch')
+    add(evidence.states, contentId(s), s)
+  }
   for (const [id, d] of ordered(evidence.decisions)) await verifyDecisionSignature(d, id)
   return { proposal, agreementId, evidence, mismatches, revocations }
 }
@@ -120,13 +131,16 @@ export async function mergeBundles(inputs: readonly BundleInput[]): Promise<Bund
     merge(union.decisions, b.evidence.decisions, limits.decisions)
     merge(union.timestamps, b.evidence.timestamps, limits.timestamps)
     merge(union.revocations, b.evidence.revocations, limits.revocations)
+    merge(union.states, b.evidence.states, limits.states)
     merge(union.contents, b.evidence.contents, limits.contents)
     merge(union.proofs, b.evidence.proofs, limits.proofs)
   }
   const values = <T>(m: Evidence<T>) => ordered(m).map(([, v]) => v)
   const bundle: Bundle = { type: BUNDLE, v: 1, agreementId, proposal: proposal!,
     decisions: values(union.decisions), contents: values(union.contents), proofs: values(union.proofs),
-    timestamps: values(union.timestamps), revocations: values(union.revocations) }
+    timestamps: values(union.timestamps), revocations: values(union.revocations),
+    // Omitted when empty: implementations without grants reject the unknown field.
+    ...(union.states.size && { states: values(union.states) }) }
   check(utf8.encode(canonicalJson(bundle)).length <= BUNDLE_LIMIT, 'document-too-large')
   return bundle
 }
@@ -135,7 +149,7 @@ export async function createBundle(input: ProposalInput, decisions: readonly Dec
   const proposal = parseProposal(input)
   array(decisions, limits.decisions)
   const aux = readDocument(attachments, BUNDLE_LIMIT)
-  fields(aux, '', 'contents timestamps revocations proofs')
+  fields(aux, '', 'contents timestamps revocations proofs states')
   return mergeBundles([{ ...aux, type: BUNDLE, v: 1, agreementId: contentId(proposal), proposal,
     decisions: decisions.map(parseDecision) }])
 }
