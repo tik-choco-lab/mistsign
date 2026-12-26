@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../test/auth/file-sign.json' with { type: 'json' }
 import { createBundle, createProposal, decisionId, signDecision, verifyAgreement } from './agreement/index.js'
-import { utf8 } from './bytes.js'
+import { base64url, decodeEd25519Signature, utf8 } from './bytes.js'
 import { DAY, didHash, issueDelegation, issueGrant, issueState, signRaw } from './grant.fixture.js'
 import { canonicalJson, parseStrictJson, signFile, verify } from './index.js'
 import type { SignOptions, VerifyOptions } from './index.js'
@@ -9,9 +9,9 @@ import { createTestSignerFromLabel } from './testing/index.js'
 import { parseGrant, parseState, stateDigest } from './trust/index.js'
 
 const bytes = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
+type Input = Omit<VerifyOptions, 'now'> & { signature: string; file: { name: string; dataBase64: string }; nowMs: number
+  timestampBase64?: string; rootsBase64?: string[] }
 describe('file-sign vectors', () => {
-  type Input = Omit<VerifyOptions, 'now'> & { signature: string; file: { name: string; dataBase64: string }; nowMs: number
-    timestampBase64?: string; rootsBase64?: string[] }
   type Expected = { status: string; exitCode: number; errors?: string[]; notices?: string[]; signer?: object; grant?: object; delegation?: object; diagnostic?: string }
   for (const { id, input, expected } of fixture.cases as { id: string; input: Input; expected: Expected }[]) {
     it(id, async () => {
@@ -24,6 +24,66 @@ describe('file-sign vectors', () => {
         expect(outcome.result.grant).toEqual(expected.grant)
         expect(outcome.result.delegation).toEqual(expected.delegation)
       }
+    })
+  }
+})
+
+// Archived single signatures only. Dual-signature v2 needs its own specification and fixtures.
+describe('tc-sign:signature v1 compatibility with RFC 3161', () => {
+  function archived(id: string) {
+    const input = fixture.cases.find(c => c.id === id)?.input as Input | undefined
+    if (!input?.timestampBase64 || !input.rootsBase64) throw new Error('Missing timestamp fixture: ' + id)
+    const { signature, file, nowMs, timestampBase64, rootsBase64, ...options } = input
+    return {
+      signature, content: bytes(file.dataBase64), contentName: file.name,
+      options: { ...options, now: nowMs, requireTimestamp: true, timestamp: bytes(timestampBase64), tsaRoots: rootsBase64.map(bytes) },
+    }
+  }
+
+  const direct = archived('direct-proven-before-root-replaced')
+  const grant = archived('grant-proven-before-revocation')
+  const genTime = '2026-12-02T00:00:29.999Z'
+  for (const [kind, request, other, digest] of [
+    ['direct', direct, grant, '51aa4e13cd484a40e273e772f6ae3e1d45876674cf9a81612f0833951e86d522'],
+    ['grant', grant, direct, '4904e395cc1fb8edb55d96f52eabaa99e855b4e13a62c093105873a9792dc5e9'],
+  ] as const) {
+    describe(kind, () => {
+      it('uses the proven time and the original signature digest', async () => {
+        expect(JSON.parse(request.signature)).toMatchObject({ type: 'tc-sign:signature', v: 1 })
+        expect(await verify(request)).toMatchObject({
+          status: 'verified', result: { errors: [], time: {
+            source: 'timestamp', at: genTime, timestamp: { status: 'verified', digest, genTime, tsa: 'CN=Vector Test TSA' },
+          } },
+        })
+      })
+
+      it('rejects a same-length document change with the original proof', async () => {
+        const content = request.content.slice()
+        content[0] ^= 1
+        expect(await verify({ ...request, content })).toMatchObject({ status: 'invalid', result: { errors: ['file-mismatch'] } })
+      })
+
+      it('rejects a changed Ed25519 signature with the original proof', async () => {
+        const wire = JSON.parse(request.signature)
+        const sig = decodeEd25519Signature(wire.signature)!
+        sig[0] ^= 1
+        wire.signature = base64url(sig)
+        expect(await verify({ ...request, signature: JSON.stringify(wire) }))
+          .toMatchObject({ status: 'invalid', result: { errors: ['signature-mismatch'] } })
+      })
+
+      it('rejects the other valid timestamp for the same document', async () => {
+        expect(other.content).toEqual(request.content)
+        const options = { ...request.options, timestamp: other.options.timestamp }
+        expect(await verify({ ...request, options })).toMatchObject({ status: 'invalid', result: { errors: ['timestamp-imprint'] } })
+      })
+
+      it('rejects a changed TSA signature even when the imprint matches', async () => {
+        const timestamp = request.options.timestamp.slice()
+        timestamp[timestamp.length - 1] ^= 1
+        expect(await verify({ ...request, options: { ...request.options, timestamp } }))
+          .toMatchObject({ status: 'invalid', result: { errors: ['timestamp-signature'] } })
+      })
     })
   }
 })
