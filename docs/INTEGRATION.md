@@ -215,3 +215,27 @@ mistl 0.4.0-beta.1 までの公開版には `mistl verify`・`mistl sign`・`mis
 公開する npm パッケージは `npm run build` のあと `npm run test:package` で確かめる。
 `npm pack` した内容を一時的なプロジェクトに入れ、すべての `exports` の型と読み込み、署名と検証を、
 インストールした利用者と同じ形で確かめる（ネットワークは使わない）。CI とリリースの前にも実行する。
+
+## 0.2.0 安定版の公開条件
+
+`@tik-choco/mistsign` の次期安定版を npm の `latest` にするのは、Grant に対応した
+mistsign CLI（tc-sign）と MISTL（mistl）の両方が公開されてからとする。
+0.2.0 ベータ版は旧形式の `DelegationV1` を既定で拒否するため、利用者が公開版の組み合わせで
+Grant に移行できるまではベータ版を `next` に留め、`latest` を変更しない。
+
+1. [tc-sign](https://github.com/tik-choco/tc-sign/releases) と [mistl](https://github.com/tik-choco/mistl/releases)
+   それぞれの公開リリースを確認し、版番号と公開先の URL を記録する。両方ともその版を指定して導入する。
+   開発ブランチのビルドや公開待ちの成果物は条件を満たさない。
+2. テスト専用の環境で、上の「MISTL の DID で署名する（CLI）」に従い、`mistl key link-mistsign` で
+   `file-sign` の Grant を発行し、CLI でテストファイルに署名する。`.tcsig` に `grant` が含まれ、
+   同じ root DID を期待値にして `mistsign verify` と `mistl verify` がともに終了コード 0 を返すことを確かめる。
+3. 同じ署名とファイルを 0.2.0 候補のライブラリで検証する。上の Web アプリの例に従い、
+   `options.expect` に同じ root DID を指定し、旧形式の許可を有効にせずに `verified` になることを確かめる。
+4. `npm ci`、`npm run typecheck`、`npm run build`、`npm run test`、`npm run test:package` を実行する。
+   「連携の確認」の CLI テストも両方の公開版を指定して実行し、両方の結果を確認する。
+   旧形式の署名を使うこのテストだけでは、手順 2・3 の Grant の確認はできない。
+
+未確認の項目や失敗があれば公開を見送る。すべて通ったら、両方の版番号・公開先と検査結果を依頼者に示し、
+**0.2.0 を `latest` として公開する明示的な承認を改めて得る**。
+承認を得てから [README の公開手順](../README.ja.md#ソースからのビルド)（`just publish stable`）に進む。
+npm の Staged Packages での承認は、この事前承認とは別に必要となる。
